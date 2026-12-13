@@ -9,7 +9,7 @@ $Distro = 'Ubuntu-24.04'
 $TaskName = 'Ubuntu-24.04 KeepAlive'
 $WslExe = Join-Path $env:WINDIR 'System32\wsl.exe'
 
-function Write-Step([string]$Message) { Write-Host "\`n=== $Message ===" -ForegroundColor Cyan }
+function Write-Step([string]$Message) { Write-Host "`n=== $Message ===" -ForegroundColor Cyan }
 function Test-Admin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -20,35 +20,35 @@ function Invoke-Wsl {
     $output = & $script:WslExe @WslArgs 2>&1
     $code = $LASTEXITCODE
     if (-not $AllowFailure -and $code -ne 0) {
-        throw "WSL command failed (exit $code): wsl.exe $($WslArgs -join ' ')\`n$($output -join "\`n")"
+        throw "WSL command failed (exit $code): wsl.exe $($WslArgs -join ' ')`n$($output -join "`n")"
     }
     return ,@($output)
 }
 function Get-WslDistroNames {
     $raw = Invoke-Wsl -WslArgs @('--list', '--quiet') -AllowFailure
-    $joined = ($raw -join "\`n") -replace "\`0", ""
-    return @($joined -split "\`r?\`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $joined = ($raw -join "`n") -replace "`0", ""
+    return @($joined -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 function Set-IniValue {
     param([string]$Content,[string]$Section,[string]$Key,[string]$Value)
     $lines = [System.Collections.Generic.List[string]]::new()
-    if ($Content) { foreach ($line in ($Content -split "\`r?\`n")) { $lines.Add($line) } }
+    if ($Content) { foreach ($line in ($Content -split "`r?`n")) { $lines.Add($line) } }
     $sectionPattern = '^\s*\[' + [regex]::Escape($Section) + '\]\s*$'
     $sectionIndex = -1
     for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match $sectionPattern) { $sectionIndex = $i; break } }
     if ($sectionIndex -lt 0) {
         if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -ne '') { $lines.Add('') }
         $lines.Add("[$Section]"); $lines.Add("$Key=$Value")
-        return ($lines -join "\`n").TrimEnd() + "\`n"
+        return ($lines -join "`n").TrimEnd() + "`n"
     }
     $nextSection = $lines.Count
     for ($i = $sectionIndex + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[.+\]\s*$') { $nextSection = $i; break } }
     $keyPattern = '^\s*' + [regex]::Escape($Key) + '\s*='
     for ($i = $sectionIndex + 1; $i -lt $nextSection; $i++) {
-        if ($lines[$i] -match $keyPattern) { $lines[$i] = "$Key=$Value"; return ($lines -join "\`n").TrimEnd() + "\`n" }
+        if ($lines[$i] -match $keyPattern) { $lines[$i] = "$Key=$Value"; return ($lines -join "`n").TrimEnd() + "`n" }
     }
     $lines.Insert($nextSection, "$Key=$Value")
-    return ($lines -join "\`n").TrimEnd() + "\`n"
+    return ($lines -join "`n").TrimEnd() + "`n"
 }
 function ConvertTo-PlainText([Security.SecureString]$Secure) {
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
@@ -79,7 +79,7 @@ try {
     Write-Host 'WSL Ubuntu 24.04 automatic setup' -ForegroundColor Green
     if (-not (Test-Admin)) {
         Write-Step 'Meminta hak Administrator'
-        $args = "-NoProfile -ExecutionPolicy Bypass -File \`"$PSCommandPath\`""
+        $args = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
         Start-Process -FilePath 'powershell.exe' -ArgumentList $args -Verb RunAs
         exit
     }
@@ -92,7 +92,7 @@ try {
         if ($state -ne 'Enabled') { Enable-WindowsOptionalFeature -Online -FeatureName $feature -All -NoRestart | Out-Host; $needReboot = $true }
     }
     if ($needReboot) {
-        Write-Host "\`nFitur Windows baru diaktifkan. Restart Windows, lalu jalankan script ini sekali lagi." -ForegroundColor Yellow
+        Write-Host "`nFitur Windows baru diaktifkan. Restart Windows, lalu jalankan script ini sekali lagi." -ForegroundColor Yellow
         Read-Host 'Tekan Enter untuk keluar'
         exit 3010
     }
@@ -100,14 +100,14 @@ try {
     Write-Step 'Memeriksa dan memperbarui WSL'
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
-    $versionText = ($versionOutput -join "\`n")
+    $versionText = ($versionOutput -join "`n")
     $modernWsl = ($versionExit -eq 0 -and $versionText -match '(?i)(WSL version\s*:\s*\d|Windows Subsystem for Linux.*\d+\.\d+)')
 
     if (-not $modernWsl) {
         Write-Host 'WSL modern belum terdeteksi. Mencoba jalur download langsung dari web terlebih dahulu...' -ForegroundColor Yellow
         $webUpdateOutput = & $WslExe --update --web-download 2>&1
         $webUpdateExit = $LASTEXITCODE
-        $webUpdateText = ($webUpdateOutput -join "\`n")
+        $webUpdateText = ($webUpdateOutput -join "`n")
         $webUpdateOutput | Out-Host
 
         # A successful package install can still require a Windows reboot.
@@ -120,7 +120,7 @@ try {
 
         $versionOutput = & $WslExe --version 2>&1
         $versionExit = $LASTEXITCODE
-        $versionText = ($versionOutput -join "\`n")
+        $versionText = ($versionOutput -join "`n")
         $modernWsl = ($versionExit -eq 0 -and $versionText -match '(?i)(WSL version\s*:\s*\d|Windows Subsystem for Linux.*\d+\.\d+)')
 
         if (-not $modernWsl) {
@@ -129,11 +129,11 @@ try {
             if ($winget) {
                 $wingetOutput = & winget.exe install --exact --id Microsoft.WSL --source winget --accept-source-agreements --accept-package-agreements 2>&1
                 $wingetExit = $LASTEXITCODE
-                $wingetText = ($wingetOutput -join "\`n")
+                $wingetText = ($wingetOutput -join "`n")
                 $wingetOutput | Out-Host
 
                 if ($wingetText -match '(?i)restart is required|restart required|reboot required|restart your computer') {
-                    Write-Host "\`nWSL berhasil dipasang/diperbarui, tetapi Windows meminta restart agar paket baru aktif." -ForegroundColor Yellow
+                    Write-Host "`nWSL berhasil dipasang/diperbarui, tetapi Windows meminta restart agar paket baru aktif." -ForegroundColor Yellow
                     Write-Host 'Restart Windows sekarang. Setelah login, jalankan ulang script yang sama. Tidak ada distro yang dihapus.' -ForegroundColor Yellow
                     Read-Host 'Tekan Enter untuk keluar'
                     exit 3010
@@ -145,18 +145,18 @@ try {
             Write-Host 'Mencoba kembali update WSL melalui web-download...' -ForegroundColor Cyan
             $webUpdateOutput = & $WslExe --update --web-download 2>&1
             $webUpdateExit = $LASTEXITCODE
-            $webUpdateText = ($webUpdateOutput -join "\`n")
+            $webUpdateText = ($webUpdateOutput -join "`n")
             $webUpdateOutput | Out-Host
 
             $versionOutput = & $WslExe --version 2>&1
             $versionExit = $LASTEXITCODE
-            $versionText = ($versionOutput -join "\`n")
+            $versionText = ($versionOutput -join "`n")
             $modernWsl = ($versionExit -eq 0 -and $versionText -match '(?i)(WSL version\s*:\s*\d|Windows Subsystem for Linux.*\d+\.\d+)')
 
             if (-not $modernWsl) {
-                $combinedUpdateText = "$webUpdateText\`n$wingetText"
+                $combinedUpdateText = "$webUpdateText`n$wingetText"
                 if ($combinedUpdateText -match '(?i)already installed|most recent version|restart|reboot|update is required') {
-                    Write-Host "\`nPaket WSL tampaknya sudah terpasang, tetapi Windows belum memuat versi CLI yang baru." -ForegroundColor Yellow
+                    Write-Host "`nPaket WSL tampaknya sudah terpasang, tetapi Windows belum memuat versi CLI yang baru." -ForegroundColor Yellow
                     Write-Host 'Lakukan restart Windows, lalu jalankan ulang script. Jangan uninstall atau unregister Ubuntu.' -ForegroundColor Yellow
                     Read-Host 'Tekan Enter untuk keluar'
                     exit 3010
@@ -165,7 +165,7 @@ try {
             }
         }
     } else {
-        Write-Host (($versionOutput | Select-Object -First 5) -join "\`n")
+        Write-Host (($versionOutput | Select-Object -First 5) -join "`n")
         Write-Host 'WSL modern terdeteksi. Memeriksa pembaruan melalui web-download...' -ForegroundColor Cyan
         & $WslExe --update --web-download 2>&1 | Out-Host
         if ($LASTEXITCODE -ne 0) { Write-Host 'Pembaruan tidak tersedia atau gagal; versi WSL yang sudah terpasang tetap digunakan.' -ForegroundColor Yellow }
@@ -199,7 +199,7 @@ try {
         $password = ConvertTo-PlainText $securePassword
         $password2 = ConvertTo-PlainText $securePassword2
         if ($password -ne $password2) { throw 'Password tidak sama. Jalankan ulang script.' }
-        if ([string]::IsNullOrWhiteSpace($password) -or $password.Contains(':') -or $password.Contains("\`n") -or $password.Contains("\`r")) { throw 'Password kosong atau mengandung karakter yang tidak didukung.' }
+        if ([string]::IsNullOrWhiteSpace($password) -or $password.Contains(':') -or $password.Contains("`n") -or $password.Contains("`r")) { throw 'Password kosong atau mengandung karakter yang tidak didukung.' }
         $null = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/usr/sbin/useradd', '-m', '-s', '/bin/bash', '-G', 'sudo', $LinuxUser)
         Set-LinuxPasswordFromStdin -UserName $LinuxUser -Password $password
         $password = $null; $password2 = $null
@@ -265,11 +265,11 @@ try {
     Start-Sleep -Seconds 4
     & $WslExe --list --verbose
     Get-ScheduledTask -TaskName $TaskName | Select-Object TaskName, State | Format-Table -AutoSize
-    Write-Host "\`nSelesai. Ubuntu otomatis dijalankan saat user Windows login." -ForegroundColor Green
+    Write-Host "`nSelesai. Ubuntu otomatis dijalankan saat user Windows login." -ForegroundColor Green
     Write-Host 'AC: layar mati 5 menit; sleep/hibernate otomatis off; tutup lid = do nothing. Baterai tidak diubah.'
 }
 catch {
-    Write-Host "\`nSETUP GAGAL: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "`nSETUP GAGAL: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host 'Script tidak menghapus atau mereset distro.'
     Read-Host 'Tekan Enter untuk keluar'
     exit 1

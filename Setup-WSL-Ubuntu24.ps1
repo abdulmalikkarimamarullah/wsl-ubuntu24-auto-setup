@@ -101,7 +101,7 @@ try {
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
-    $modernWsl = ($versionExit -eq 0 -and $versionText -match '(?i)(WSL version\s*:\s*\d|Windows Subsystem for Linux.*\d+\.\d+)')
+    $modernWsl = ($versionText -match '(?im)^\s*WSL version\s*:\s*\d+')
 
     if (-not $modernWsl) {
         Write-Host 'WSL modern belum terdeteksi. Mencoba jalur download langsung dari web terlebih dahulu...' -ForegroundColor Yellow
@@ -121,7 +121,7 @@ try {
         $versionOutput = & $WslExe --version 2>&1
         $versionExit = $LASTEXITCODE
         $versionText = ($versionOutput -join "`n")
-        $modernWsl = ($versionExit -eq 0 -and $versionText -match '(?i)(WSL version\s*:\s*\d|Windows Subsystem for Linux.*\d+\.\d+)')
+        $modernWsl = ($versionText -match '(?im)^\s*WSL version\s*:\s*\d+')
 
         if (-not $modernWsl) {
             Write-Host 'Jalur web belum membuat CLI WSL modern terdeteksi. Mencoba winget sebagai alternatif...' -ForegroundColor Yellow
@@ -151,7 +151,7 @@ try {
             $versionOutput = & $WslExe --version 2>&1
             $versionExit = $LASTEXITCODE
             $versionText = ($versionOutput -join "`n")
-            $modernWsl = ($versionExit -eq 0 -and $versionText -match '(?i)(WSL version\s*:\s*\d|Windows Subsystem for Linux.*\d+\.\d+)')
+            $modernWsl = ($versionText -match '(?im)^\s*WSL version\s*:\s*\d+')
 
             if (-not $modernWsl) {
                 $combinedUpdateText = "$webUpdateText`n$wingetText"

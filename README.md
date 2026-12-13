@@ -10,7 +10,7 @@ Script dirancang agar dapat dijalankan ulang dengan aman. Script tidak menjalank
 2. Salin seluruh perintah berikut dan tekan Enter:
 
 ```powershell
-$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/edd28e765709f7f2a52fc7ca387994369d25eec8/Setup-WSL-Ubuntu24.ps1"
+$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/c898545a1978e7100b8fee0bb1216b3800353939/Setup-WSL-Ubuntu24.ps1"
 $file = "$env:TEMP\Setup-WSL-Ubuntu24.ps1"
 
 curl.exe -fL $url -o $file
@@ -81,6 +81,68 @@ systemctl is-enabled ssh cron tailscaled onvif-agent
 ```
 
 Perintah `systemctl is-enabled` dapat menampilkan error untuk service yang memang tidak terpasang; installer tidak memasang Tailscale atau ONVIF Agent yang belum tersedia.
+
+## Cek apakah auto-start dan KeepAlive benar-benar berjalan
+
+Task Scheduler hanya membuktikan konfigurasi terdaftar jika task ada. Untuk memeriksa apakah task dipicu, apakah action-nya sesuai, dan apakah Ubuntu benar-benar berjalan, buka **PowerShell dengan akun Windows yang sama** lalu jalankan blok berikut:
+
+```powershell
+$taskName = "Ubuntu-24.04 KeepAlive"
+
+Write-Host "`n=== 1. Task terdaftar ===" -ForegroundColor Cyan
+$task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+
+if (-not $task) {
+    Write-Host "GAGAL: Task '$taskName' tidak ditemukan." -ForegroundColor Red
+} else {
+    $task | Select-Object TaskName, State
+    Write-Host "`n=== 2. Trigger dan action ===" -ForegroundColor Cyan
+    $task.Triggers | Format-List *
+    $task.Actions | Format-List Execute, Arguments, WorkingDirectory
+
+    Write-Host "`n=== 3. Riwayat eksekusi terakhir ===" -ForegroundColor Cyan
+    Get-ScheduledTaskInfo -TaskName $taskName |
+        Format-List LastRunTime, LastTaskResult, NextRunTime, NumberOfMissedRuns
+
+    Write-Host "`n=== 4. Status distro WSL ===" -ForegroundColor Cyan
+    wsl.exe --list --running
+}
+```
+
+**Cara membaca hasil:**
+
+- Task tidak ditemukan: installer belum membuat task atau task dibuat pada akun Windows lain.
+- Trigger harus menunjukkan **At log on**.
+- Action harus menjalankan `wsl.exe` dengan argumen `-d Ubuntu-24.04 --exec /bin/sleep infinity`.
+- `LastRunTime` harus menunjukkan waktu login/eksekusi terakhir, bukan `N/A`.
+- `LastTaskResult = 0` biasanya menunjukkan proses task selesai dengan kode sukses. Karena action KeepAlive memang dirancang berjalan terus, task yang masih berstatus `Running` adalah kondisi yang diharapkan; jangan menilai keberhasilan hanya dari LastTaskResult.
+- Output `wsl --list --running` harus memuat `Ubuntu-24.04` dengan status `Running`.
+
+### Uji auto-start secara nyata
+
+1. Simpan pekerjaan, lalu pilih **Sign out** dari Windows (bukan hanya menutup terminal).
+2. Login kembali menggunakan akun Windows yang sama.
+3. Tunggu sekitar 30–60 detik.
+4. Jalankan:
+
+```powershell
+Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" | Select-Object TaskName, State
+wsl.exe --list --running
+```
+
+Jika Ubuntu muncul sebagai `Running` tanpa kamu membuka terminal Ubuntu secara manual, trigger auto-start bekerja.
+
+### Jika task tidak berjalan
+
+Periksa log Task Scheduler:
+
+```powershell
+Get-WinEvent -LogName "Microsoft-Windows-TaskScheduler/Operational" -MaxEvents 30 |
+    Select-Object TimeCreated, Id, LevelDisplayName, Message |
+    Format-List
+```
+
+Juga periksa apakah task menggunakan akun Windows yang benar dan apakah status task `Disabled`. Jangan membuat task duplikat sebelum memeriksa task yang sudah ada.
 
 ## Batasan dan catatan daya
 

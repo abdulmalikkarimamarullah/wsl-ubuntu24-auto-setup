@@ -1,50 +1,96 @@
 # WSL Ubuntu 24.04 Auto Setup
 
-Installer otomatis untuk menyiapkan WSL 2 + Ubuntu 24.04 di Windows 10/11.
+Installer otomatis untuk menyiapkan **WSL 2 + Ubuntu 24.04** pada Windows 10/11.
 
-## Instalasi cepat
+Script dirancang agar dapat dijalankan ulang dengan aman. Script tidak menjalankan `wsl --unregister`, reset, atau penghapusan distro yang sudah ada.
 
-Buka PowerShell. Script akan meminta elevasi Administrator melalui UAC jika diperlukan. Salin-tempel:
+## Instalasi cepat (copy-paste)
+
+1. Buka **Windows PowerShell**. Script akan meminta hak Administrator melalui UAC jika belum dijalankan sebagai Administrator.
+2. Salin seluruh perintah berikut dan tekan Enter:
 
 ```powershell
-curl.exe -fL "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/main/Setup-WSL-Ubuntu24.ps1?rev=ff8f7a7" -o "$env:TEMP\Setup-WSL-Ubuntu24.ps1"; if ($LASTEXITCODE -eq 0) { powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\Setup-WSL-Ubuntu24.ps1" }
+$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/4597424040845027e378ae90a73ab35639ac97fa/Setup-WSL-Ubuntu24.ps1"
+$file = "$env:TEMP\Setup-WSL-Ubuntu24.ps1"
+
+curl.exe -fL $url -o $file
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Download script gagal."
+}
+
+$content = Get-Content -Raw $file
+
+if ($content -notmatch "version-detection-v3") {
+    throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
+}
+
+Write-Host "Script berhasil diunduh dan diverifikasi." -ForegroundColor Green
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file
 ```
 
-## Fitur
+Perintah tersebut mengambil script dari commit tertentu, bukan dari file lokal atau cache versi sebelumnya. Pemeriksaan penanda revisi mencegah menjalankan file yang tidak sesuai.
 
-- Mengaktifkan fitur Windows Subsystem for Linux dan Virtual Machine Platform.
-- Memeriksa dan mencoba memperbarui WSL modern.
-- Mengatur WSL 2 sebagai default.
-- Menginstal Ubuntu 24.04 hanya jika belum terdaftar.
-- Membuat user Linux dan meminta password secara interaktif hanya untuk distro baru.
-- Mengaktifkan systemd dan menetapkan default user.
-- Mengatur WSL agar tidak berhenti otomatis saat idle.
-- Mengaktifkan service ssh, cron, tailscaled, dan onvif-agent hanya jika unit service tersedia.
-- Membuat Scheduled Task `Ubuntu-24.04 KeepAlive` dengan trigger **At log on**.
-- Saat charger terpasang: layar mati setelah 5 menit, sleep/hibernate otomatis dinonaktifkan, dan lid close tidak membuat laptop sleep.
-- Pengaturan daya baterai tidak diubah.
+## Yang dilakukan installer
 
-## Catatan penting
+- Memeriksa fitur Windows **Windows Subsystem for Linux** dan **Virtual Machine Platform**; mengaktifkannya jika belum aktif.
+- Memeriksa versi WSL dan mencoba pembaruan melalui jalur download web; menggunakan `winget` sebagai alternatif bila diperlukan.
+- Mengenali versi WSL dari informasi versi WSL atau kernel, sehingga tidak keliru menyatakan instalasi gagal hanya karena format output atau exit code.
+- Jika Windows meminta restart setelah pemasangan/pembaruan WSL, installer berhenti dengan instruksi restart. Setelah masuk Windows kembali, jalankan perintah instalasi di atas lagi.
+- Mengatur WSL 2 sebagai versi default.
+- Memasang Ubuntu 24.04 hanya jika distro tersebut belum terdaftar.
+- Jika distro belum memiliki user Linux UID 1000, meminta username dan password secara interaktif, lalu membuat user dengan hak sudo.
+- Jika user UID 1000 sudah ada, mempertahankan user dan password yang sudah ada.
+- Mengaktifkan `systemd` dan menetapkan default user pada Ubuntu.
+- Mengatur konfigurasi idle WSL agar instance/VM tidak dihentikan otomatis karena idle.
+- Mengaktifkan service `ssh`, `cron`, `tailscaled`, dan `onvif-agent` hanya jika unit service tersebut memang tersedia di Ubuntu.
+- Membuat Scheduled Task **Ubuntu-24.04 KeepAlive** dengan trigger **At log on**, agar Ubuntu dimulai setelah user Windows login.
+- Pada kondisi charger/AC: mengatur layar mati setelah 5 menit, menonaktifkan sleep dan hibernate otomatis, serta mengatur aksi tutup lid menjadi *Do nothing*.
+- Tidak mengubah pengaturan daya ketika menggunakan baterai.
 
-1. Jika fitur Windows baru diaktifkan, restart bila diminta lalu jalankan script lagi.
-2. Script tidak menjalankan unregister, reset, atau penghapusan distro.
-3. Jika Ubuntu sudah memiliki user UID 1000, user dan password yang ada dipertahankan.
-4. Task KeepAlive berjalan setelah user Windows login, bukan sebelum login.
-5. Password Linux diminta secara interaktif dan tidak disimpan di repository.
-6. Untuk operasi terus-menerus, laptop harus tetap mendapat daya, ventilasi tidak tertutup, dan Windows tidak dimatikan/restart.
-7. Tinjau isi script sebelum menjalankannya.
+## Jika diminta restart
 
-## Verifikasi
+Jika installer menyatakan Windows perlu restart:
 
-PowerShell:
+1. Simpan pekerjaan dan restart Windows.
+2. Login kembali ke akun Windows.
+3. Jalankan ulang perintah instalasi cepat di atas.
+4. Installer akan melanjutkan pemeriksaan dan konfigurasi.
+
+Jangan menghapus atau unregister distro Ubuntu untuk mengatasi pesan restart tersebut.
+
+## Verifikasi setelah instalasi
+
+Jalankan di PowerShell:
 
 ```powershell
+wsl --version
+wsl --status
 wsl --list --verbose
 Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive"
+powercfg /query SCHEME_CURRENT SUB_SLEEP
 ```
 
-Ubuntu:
+Di Ubuntu:
 
 ```bash
 systemctl --failed
+systemctl is-enabled ssh cron tailscaled onvif-agent
 ```
+
+Perintah `systemctl is-enabled` dapat menampilkan error untuk service yang memang tidak terpasang; installer tidak memasang Tailscale atau ONVIF Agent yang belum tersedia.
+
+## Batasan dan catatan daya
+
+- Scheduled Task berjalan **setelah user Windows login**, bukan sebelum login atau sebagai layanan boot Windows.
+- Pengaturan daya yang diterapkan hanya untuk kondisi **AC/charger**. Pengaturan baterai sengaja tidak diubah.
+- Layar laptop akan mati setelah 5 menit saat menggunakan AC; ini tidak sama dengan sleep.
+- Laptop harus tetap mendapat daya, memiliki ventilasi memadai, dan Windows tidak dimatikan atau direstart jika ingin layanan tetap berjalan.
+- WSL bukan pengganti server Linux dedicated. Update Windows, restart, kehilangan daya, atau gangguan jaringan tetap dapat menghentikan layanan.
+- Script tidak menginstal aplikasi Tailscale atau ONVIF Agent; hanya mengaktifkan service jika sudah ada.
+- Tinjau isi script sebelum menjalankannya.
+
+## File
+
+- [Setup-WSL-Ubuntu24.ps1](./Setup-WSL-Ubuntu24.ps1) — installer utama.

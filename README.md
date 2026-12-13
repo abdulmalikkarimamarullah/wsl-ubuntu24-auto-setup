@@ -178,56 +178,72 @@ Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" |
 wsl.exe --list --running
 ```
 
-### Kasus: Ubuntu `Running`, tetapi task tidak ditemukan
+### Jika task KeepAlive tidak ditemukan
 
-Contoh hasil diagnosis yang pernah ditemui:
-
-- `wsl --list --verbose` menampilkan `Ubuntu-24.04`, status `Running`, versi `2`.
-- `Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive"` menghasilkan `No MSFT_ScheduledTask objects found`.
-- `bcdedit` menampilkan `hypervisorlaunchtype Auto`.
-- WMI dapat menampilkan `VirtualizationFirmwareEnabled`, `VMMonitorModeExtensions`, dan `SecondLevelAddressTranslationExtensions` sebagai `False`.
-
-**Kesimpulan yang aman:** distro WSL 2 terlihat sedang berjalan, tetapi Scheduled Task KeepAlive memang belum terdaftar. Ini dua hal yang berbeda. Nilai WMI `False` pada kondisi tersebut tidak boleh langsung dipakai untuk menyimpulkan bahwa WSL 2 tidak dapat berjalan atau CPU tidak mendukung virtualisasi. Catat hasilnya dan lakukan pemeriksaan firmware/BIOS terpisah jika masalah virtualisasi masih muncul.
-
-Jika Ubuntu sudah terdaftar dan dapat dijalankan, task dapat didaftarkan secara manual untuk akun Windows yang sedang login. Jalankan **PowerShell dengan akun Windows yang sama** (gunakan Administrator jika kebijakan komputer meminta elevasi):
+Bagian ini **hanya perlu dilakukan jika** pemeriksaan berikut menyatakan task tidak ditemukan:
 
 ```powershell
-$taskName = "Ubuntu-24.04 KeepAlive"
-$distro = "Ubuntu-24.04"
-$wslExe = (Get-Command wsl.exe).Source
-$userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-
-# Pastikan distro terdaftar sebelum membuat task.
-$distros = wsl.exe --list --quiet
-if ($LASTEXITCODE -ne 0 -or (($distros -join " ") -notmatch "Ubuntu-24\.04")) {
-    throw "Distro Ubuntu-24.04 belum terdaftar. Task tidak dibuat."
-}
-
-# Hindari menimpa task yang mungkin sudah ada.
-$existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-if ($existing) {
-    throw "Task '$taskName' sudah ada. Periksa task tersebut; tidak dibuat duplikat."
-}
-
-$action = New-ScheduledTaskAction -Execute $wslExe -Argument "-d $distro --exec /bin/sleep infinity"
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
-$principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
-
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Keeps Ubuntu 24.04 WSL running after Windows user logon."
-
-# Mulai sekarang juga, tanpa menunggu login Windows berikutnya.
-Start-ScheduledTask -TaskName $taskName
-Start-Sleep -Seconds 5
-
-Get-ScheduledTask -TaskName $taskName |
-    Select-Object TaskName, TaskPath, State
-wsl.exe --list --running
+Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" -ErrorAction SilentlyContinue
 ```
 
-Hasil yang diharapkan: task terdaftar dan Ubuntu-24.04 muncul pada daftar distro yang sedang berjalan. Setelah itu, lakukan **Sign out** lalu login kembali untuk menguji trigger `At log on`.
+Jika perintah tidak menampilkan task, tetapi `wsl --list --verbose` menunjukkan `Ubuntu-24.04` sudah terdaftar, daftarkan task secara manual dengan langkah berikut.
 
-Jika perintah pembuatan task gagal, simpan pesan error lengkapnya. Jangan mengubah BIOS atau membuat task tambahan secara acak hanya untuk mengatasi error pendaftaran task.
+1. Login ke Windows menggunakan akun yang akan menjalankan Ubuntu.
+2. Pastikan Ubuntu 24.04 dapat dijalankan:
+
+   ```powershell
+   wsl.exe -d Ubuntu-24.04 --exec /bin/true
+   ```
+
+3. Buka **Windows PowerShell** menggunakan akun Windows tersebut. Tidak perlu membuat task dari akun Windows yang berbeda.
+4. Salin dan jalankan seluruh blok berikut:
+
+   ```powershell
+   $taskName = "Ubuntu-24.04 KeepAlive"
+   $distro = "Ubuntu-24.04"
+   $wslExe = (Get-Command wsl.exe).Source
+   $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+
+   # Pastikan distro terdaftar.
+   $distros = wsl.exe --list --quiet
+   if ($LASTEXITCODE -ne 0 -or (($distros -join " ") -notmatch "Ubuntu-24\.04")) {
+       throw "Distro Ubuntu-24.04 belum terdaftar. Task tidak dibuat."
+   }
+
+   # Jangan membuat task duplikat.
+   $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+   if ($existing) {
+       throw "Task '$taskName' sudah ada. Tidak dibuat duplikat."
+   }
+
+   $action = New-ScheduledTaskAction -Execute $wslExe -Argument "-d $distro --exec /bin/sleep infinity"
+   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+   $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+   $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
+
+   Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Keeps Ubuntu 24.04 WSL running after Windows user logon."
+
+   # Jalankan task sekarang, tidak perlu menunggu login berikutnya.
+   Start-ScheduledTask -TaskName $taskName
+   Start-Sleep -Seconds 5
+
+   Get-ScheduledTask -TaskName $taskName |
+       Select-Object TaskName, TaskPath, State
+   wsl.exe --list --running
+   ```
+
+5. Pastikan task `Ubuntu-24.04 KeepAlive` muncul dan distro `Ubuntu-24.04` tampil pada daftar WSL yang sedang berjalan.
+6. Uji auto-start: pilih **Sign out** dari Windows, login kembali ke akun yang sama, tunggu 30–60 detik, lalu jalankan:
+
+   ```powershell
+   Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" |
+       Select-Object TaskName, State
+   wsl.exe --list --running
+   ```
+
+Jika task sudah ditemukan pada langkah pertama, **jangan jalankan prosedur pembuatan manual ini**. Lanjutkan ke bagian verifikasi dan uji auto-start.
+
+Jika perintah `Register-ScheduledTask` gagal, simpan pesan error lengkapnya untuk diagnosis. Jangan membuat task duplikat atau mengubah pengaturan BIOS untuk mengatasi kegagalan pendaftaran task.
 
 ### Jika task tidak berjalan
 

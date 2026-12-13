@@ -10,7 +10,7 @@ Script dirancang agar dapat dijalankan ulang dengan aman. Script tidak menjalank
 2. Salin seluruh perintah berikut dan tekan Enter:
 
 ```powershell
-$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/4597424040845027e378ae90a73ab35639ac97fa/Setup-WSL-Ubuntu24.ps1"
+$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/edd28e765709f7f2a52fc7ca387994369d25eec8/Setup-WSL-Ubuntu24.ps1"
 $file = "$env:TEMP\Setup-WSL-Ubuntu24.ps1"
 
 curl.exe -fL $url -o $file
@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $content = Get-Content -Raw $file
 
-if ($content -notmatch "version-detection-v3") {
+if ($content -notmatch "v4 / exit-code detection") {
     throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
 }
 
@@ -36,7 +36,7 @@ Perintah tersebut mengambil script dari commit tertentu, bukan dari file lokal a
 
 - Memeriksa fitur Windows **Windows Subsystem for Linux** dan **Virtual Machine Platform**; mengaktifkannya jika belum aktif.
 - Memeriksa versi WSL dan mencoba pembaruan melalui jalur download web; menggunakan `winget` sebagai alternatif bila diperlukan.
-- Mengenali versi WSL dari informasi versi WSL atau kernel, sehingga tidak keliru menyatakan instalasi gagal hanya karena format output atau exit code.
+- Mengenali WSL modern berdasarkan keberhasilan `wsl --version` (exit code 0), bukan mencocokkan format teks output yang dapat berbeda antarversi/lingkungan.
 - Jika Windows meminta restart setelah pemasangan/pembaruan WSL, installer berhenti dengan instruksi restart. Setelah masuk Windows kembali, jalankan perintah instalasi di atas lagi.
 - Mengatur WSL 2 sebagai versi default.
 - Memasang Ubuntu 24.04 hanya jika distro tersebut belum terdaftar.

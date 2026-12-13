@@ -1,0 +1,221 @@
+﻿#requires -Version 5.1
+<#
+WSL Ubuntu 24.04 - One-file setup.
+Safe: never unregisters, resets, or deletes an existing distro.
+Run in Windows PowerShell. Elevation is requested automatically.
+#>
+$ErrorActionPreference = 'Stop'
+$Distro = 'Ubuntu-24.04'
+$TaskName = 'Ubuntu-24.04 KeepAlive'
+$WslExe = Join-Path $env:WINDIR 'System32\wsl.exe'
+
+function Write-Step([string]$Message) { Write-Host "\`n=== $Message ===" -ForegroundColor Cyan }
+function Test-Admin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+function Invoke-Wsl {
+    param([string[]]$WslArgs, [switch]$AllowFailure)
+    $output = & $script:WslExe @WslArgs 2>&1
+    $code = $LASTEXITCODE
+    if (-not $AllowFailure -and $code -ne 0) {
+        throw "WSL command failed (exit $code): wsl.exe $($WslArgs -join ' ')\`n$($output -join "\`n")"
+    }
+    return ,@($output)
+}
+function Get-WslDistroNames {
+    $raw = Invoke-Wsl -WslArgs @('--list', '--quiet') -AllowFailure
+    $joined = ($raw -join "\`n") -replace "\`0", ""
+    return @($joined -split "\`r?\`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+function Set-IniValue {
+    param([string]$Content,[string]$Section,[string]$Key,[string]$Value)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($Content) { foreach ($line in ($Content -split "\`r?\`n")) { $lines.Add($line) } }
+    $sectionPattern = '^\s*\[' + [regex]::Escape($Section) + '\]\s*$'
+    $sectionIndex = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match $sectionPattern) { $sectionIndex = $i; break } }
+    if ($sectionIndex -lt 0) {
+        if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -ne '') { $lines.Add('') }
+        $lines.Add("[$Section]"); $lines.Add("$Key=$Value")
+        return ($lines -join "\`n").TrimEnd() + "\`n"
+    }
+    $nextSection = $lines.Count
+    for ($i = $sectionIndex + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[.+\]\s*$') { $nextSection = $i; break } }
+    $keyPattern = '^\s*' + [regex]::Escape($Key) + '\s*='
+    for ($i = $sectionIndex + 1; $i -lt $nextSection; $i++) {
+        if ($lines[$i] -match $keyPattern) { $lines[$i] = "$Key=$Value"; return ($lines -join "\`n").TrimEnd() + "\`n" }
+    }
+    $lines.Insert($nextSection, "$Key=$Value")
+    return ($lines -join "\`n").TrimEnd() + "\`n"
+}
+function ConvertTo-PlainText([Security.SecureString]$Secure) {
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+}
+function Set-LinuxPasswordFromStdin([string]$UserName, [string]$Password) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:WslExe
+    $psi.Arguments = "-d $script:Distro -u root --exec /usr/sbin/chpasswd"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $psi
+    [void]$process.Start()
+    $process.StandardInput.WriteLine("\${UserName}:$Password")
+    $process.StandardInput.Close()
+    $stdout = $process.StandardOutput.ReadToEnd()
+    $stderr = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) { throw "Gagal mengatur password Linux. $stderr $stdout" }
+}
+
+try {
+    Write-Host 'WSL Ubuntu 24.04 automatic setup' -ForegroundColor Green
+    if (-not (Test-Admin)) {
+        Write-Step 'Meminta hak Administrator'
+        $args = "-NoProfile -ExecutionPolicy Bypass -File \`"$PSCommandPath\`""
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $args -Verb RunAs
+        exit
+    }
+
+    Write-Step 'Memeriksa fitur Windows'
+    $needReboot = $false
+    foreach ($feature in @('Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform')) {
+        $state = (Get-WindowsOptionalFeature -Online -FeatureName $feature).State
+        Write-Host "$feature : $state"
+        if ($state -ne 'Enabled') { Enable-WindowsOptionalFeature -Online -FeatureName $feature -All -NoRestart | Out-Host; $needReboot = $true }
+    }
+    if ($needReboot) {
+        Write-Host "\`nFitur Windows baru diaktifkan. Restart Windows, lalu jalankan script ini sekali lagi." -ForegroundColor Yellow
+        Read-Host 'Tekan Enter untuk keluar'
+        exit 3010
+    }
+
+    Write-Step 'Memeriksa dan memperbarui WSL'
+    $versionOutput = & $WslExe --version 2>&1
+    $modernWsl = ($LASTEXITCODE -eq 0 -and (($versionOutput -join "\`n") -match '(?i)WSL version'))
+    if (-not $modernWsl) {
+        Write-Host 'WSL modern belum terdeteksi. Mencoba winget...' -ForegroundColor Yellow
+        if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
+            & winget.exe install --exact --id Microsoft.WSL --source winget --accept-source-agreements --accept-package-agreements
+        }
+        & $WslExe --update --web-download 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { & $WslExe --update 2>&1 | Out-Host }
+        $versionOutput = & $WslExe --version 2>&1
+        $modernWsl = ($LASTEXITCODE -eq 0 -and (($versionOutput -join "\`n") -match '(?i)WSL version'))
+        if (-not $modernWsl) { throw 'WSL modern gagal dipasang/diperbarui. Periksa Store/winget, restart jika diminta, lalu jalankan ulang. Jangan hapus distro Ubuntu.' }
+    } else {
+        & $WslExe --update --web-download 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { Write-Host 'Update WSL dilewati; versi terpasang dipertahankan.' -ForegroundColor Yellow }
+    }
+
+    Write-Step 'Mengatur WSL 2 sebagai default'
+    & $WslExe --set-default-version 2 2>&1 | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Tidak dapat mengatur WSL 2 sebagai default.' }
+
+    Write-Step 'Memeriksa Ubuntu 24.04'
+    $distros = Get-WslDistroNames
+    if ($distros -notcontains $Distro) {
+        & $WslExe --install -d $Distro --web-download --no-launch 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { & $WslExe --install -d $Distro --no-launch 2>&1 | Out-Host }
+        if ($LASTEXITCODE -ne 0) { throw 'Instalasi Ubuntu gagal. Periksa koneksi internet, proxy, atau VPN.' }
+        Start-Sleep -Seconds 5
+        $distros = Get-WslDistroNames
+    }
+    if ($distros -notcontains $Distro) { throw 'Ubuntu belum muncul di daftar WSL. Periksa wsl --list --verbose.' }
+
+    Write-Step 'Konfigurasi akun Linux'
+    $null = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/bin/bash', '-lc', 'id -u')
+    $existingUid1000 = (& $WslExe -d $Distro -u root --exec /bin/bash -lc "getent passwd 1000 | cut -d: -f1" 2>$null | Out-String).Trim()
+    if (-not $existingUid1000) {
+        do {
+            $LinuxUser = Read-Host 'Username Linux (huruf kecil, angka, _ atau -)'
+            if ($LinuxUser -notmatch '^[a-z_][a-z0-9_-]*[$]?$') { Write-Host 'Username tidak valid.' -ForegroundColor Yellow; $LinuxUser = $null }
+        } until ($LinuxUser)
+        $securePassword = Read-Host "Password untuk '$LinuxUser'" -AsSecureString
+        $securePassword2 = Read-Host 'Ulangi password' -AsSecureString
+        $password = ConvertTo-PlainText $securePassword
+        $password2 = ConvertTo-PlainText $securePassword2
+        if ($password -ne $password2) { throw 'Password tidak sama. Jalankan ulang script.' }
+        if ([string]::IsNullOrWhiteSpace($password) -or $password.Contains(':') -or $password.Contains("\`n") -or $password.Contains("\`r")) { throw 'Password kosong atau mengandung karakter yang tidak didukung.' }
+        $null = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/usr/sbin/useradd', '-m', '-s', '/bin/bash', '-G', 'sudo', $LinuxUser)
+        Set-LinuxPasswordFromStdin -UserName $LinuxUser -Password $password
+        $password = $null; $password2 = $null
+    } else {
+        $LinuxUser = $existingUid1000
+        Write-Host "User '$LinuxUser' sudah ada; password tidak diubah." -ForegroundColor Green
+    }
+
+    Write-Step 'Mengaktifkan systemd dan default user'
+    $currentWslConf = (& $WslExe -d $Distro -u root --exec /bin/bash -lc 'cat /etc/wsl.conf 2>/dev/null' 2>$null | Out-String)
+    $newWslConf = Set-IniValue -Content $currentWslConf -Section 'boot' -Key 'systemd' -Value 'true'
+    $newWslConf = Set-IniValue -Content $newWslConf -Section 'user' -Key 'default' -Value $LinuxUser
+    $wslConfB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($newWslConf))
+    $writeWslConf = "echo '$wslConfB64' | base64 -d > /etc/wsl.conf"
+    $null = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/bin/bash', '-lc', $writeWslConf)
+
+    Write-Step 'Mengatur timeout idle WSL'
+    $wslConfigPath = Join-Path $env:USERPROFILE '.wslconfig'
+    $configContent = ''
+    if (Test-Path $wslConfigPath) {
+        $configContent = Get-Content -Raw -Path $wslConfigPath
+        Copy-Item $wslConfigPath "$wslConfigPath.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    }
+    $configContent = Set-IniValue -Content $configContent -Section 'general' -Key 'instanceIdleTimeout' -Value '-1'
+    $configContent = Set-IniValue -Content $configContent -Section 'wsl2' -Key 'vmIdleTimeout' -Value '-1'
+    [System.IO.File]::WriteAllText($wslConfigPath, $configContent, (New-Object System.Text.UTF8Encoding($false)))
+
+    Write-Step 'Pengaturan daya saat charger terpasang (AC)'
+    $powercfg = Join-Path $env:WINDIR 'System32\powercfg.exe'
+    $powerCommands = @(
+        @('/change', 'monitor-timeout-ac', '5'),
+        @('/change', 'standby-timeout-ac', '0'),
+        @('/change', 'hibernate-timeout-ac', '0'),
+        @('/setacvalueindex', 'SCHEME_CURRENT', 'SUB_BUTTONS', 'LIDACTION', '0'),
+        @('/setactive', 'SCHEME_CURRENT')
+    )
+    foreach ($powerArgs in $powerCommands) {
+        & $powercfg @powerArgs 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Gagal menerapkan powercfg $($powerArgs -join ' ')" }
+    }
+
+    Write-Step 'Mengaktifkan service yang tersedia'
+    foreach ($service in @('ssh', 'cron', 'tailscaled', 'onvif-agent')) {
+        & $WslExe -d $Distro -u root --exec /bin/bash -lc "systemctl list-unit-files --type=service --no-legend '$service.service' 2>/dev/null | grep -q '$service.service'"
+        if ($LASTEXITCODE -eq 0) {
+            & $WslExe -d $Distro -u root --exec /bin/bash -lc "systemctl enable --now '$service.service'" 2>&1 | Out-Host
+            if ($LASTEXITCODE -eq 0) { Write-Host "$service enabled." -ForegroundColor Green }
+            else { Write-Host "$service ditemukan tetapi gagal diaktifkan." -ForegroundColor Yellow }
+        } else { Write-Host "$service tidak ditemukan; dilewati." -ForegroundColor DarkGray }
+    }
+
+    Write-Step 'Membuat Scheduled Task At log on'
+    $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $action = New-ScheduledTaskAction -Execute $WslExe -Argument "-d $Distro --exec /bin/sleep infinity"
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+    $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Keeps Ubuntu 24.04 WSL running after Windows user logon.' -Force | Out-Null
+
+    Write-Step 'Restart WSL dan verifikasi'
+    & $WslExe --shutdown
+    Start-ScheduledTask -TaskName $TaskName
+    Start-Sleep -Seconds 4
+    & $WslExe --list --verbose
+    Get-ScheduledTask -TaskName $TaskName | Select-Object TaskName, State | Format-Table -AutoSize
+    Write-Host "\`nSelesai. Ubuntu otomatis dijalankan saat user Windows login." -ForegroundColor Green
+    Write-Host 'AC: layar mati 5 menit; sleep/hibernate otomatis off; tutup lid = do nothing. Baterai tidak diubah.'
+}
+catch {
+    Write-Host "\`nSETUP GAGAL: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host 'Script tidak menghapus atau mereset distro.'
+    Read-Host 'Tekan Enter untuk keluar'
+    exit 1
+}
+Read-Host 'Setup selesai. Tekan Enter untuk menutup'

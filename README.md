@@ -7,7 +7,7 @@ Installer otomatis untuk menyiapkan WSL 2 + Ubuntu 24.04 di Windows 10/11.
 Buka PowerShell. Script akan meminta elevasi Administrator melalui UAC jika diperlukan. Salin-tempel:
 
 ```powershell
-curl.exe -fL "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/main/Setup-WSL-Ubuntu24.ps1" -o "$env:TEMP\Setup-WSL-Ubuntu24.ps1"; if ($LASTEXITCODE -eq 0) { powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\Setup-WSL-Ubuntu24.ps1" }
+curl.exe -fL "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/main/Setup-WSL-Ubuntu24.ps1?rev=ff8f7a7" -o "$env:TEMP\Setup-WSL-Ubuntu24.ps1"; if ($LASTEXITCODE -eq 0) { powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\Setup-WSL-Ubuntu24.ps1" }
 ```
 
 ## Fitur

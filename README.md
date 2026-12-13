@@ -37,6 +37,7 @@ Perintah tersebut mengambil script dari commit tertentu, bukan dari file lokal a
 - Memeriksa fitur Windows **Windows Subsystem for Linux** dan **Virtual Machine Platform**; mengaktifkannya jika belum aktif.
 - Memeriksa versi WSL dan mencoba pembaruan melalui jalur download web; menggunakan `winget` sebagai alternatif bila diperlukan.
 - Mengenali WSL modern berdasarkan keberhasilan `wsl --version` (exit code 0), bukan mencocokkan format teks output yang dapat berbeda antarversi/lingkungan.
+- Jika server update WSL mengembalikan HTTP 403 (`HTTP_E_STATUS_FORBIDDEN`), installer menganggapnya sebagai akses update yang ditolak, bukan kegagalan instalasi WSL; konfigurasi tetap dilanjutkan jika `wsl --version` berhasil.
 - Jika Windows meminta restart setelah pemasangan/pembaruan WSL, installer berhenti dengan instruksi restart. Setelah masuk Windows kembali, jalankan perintah instalasi di atas lagi.
 - Mengatur WSL 2 sebagai versi default.
 - Memasang Ubuntu 24.04 hanya jika distro tersebut belum terdaftar.

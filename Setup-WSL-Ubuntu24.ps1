@@ -67,7 +67,7 @@ function Set-LinuxPasswordFromStdin([string]$UserName, [string]$Password) {
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $psi
     [void]$process.Start()
-    $process.StandardInput.WriteLine("\${UserName}:$Password")
+    $process.StandardInput.WriteLine("${UserName}:$Password")
     $process.StandardInput.Close()
     $stdout = $process.StandardOutput.ReadToEnd()
     $stderr = $process.StandardError.ReadToEnd()
@@ -109,6 +109,14 @@ try {
         $webUpdateExit = $LASTEXITCODE
         $webUpdateText = ($webUpdateOutput -join "\`n")
         $webUpdateOutput | Out-Host
+
+        # A successful package install can still require a Windows reboot.
+        if ("$webUpdateText" -match '(?i)finishing an upgrade|restart is required|restart required|reboot required|restart your computer') {
+            Write-Host "`nWSL sedang menyelesaikan upgrade dan Windows meminta restart." -ForegroundColor Yellow
+            Write-Host 'Restart Windows, login kembali, lalu jalankan ulang script ini. Jangan uninstall atau unregister Ubuntu.' -ForegroundColor Yellow
+            Read-Host 'Tekan Enter untuk keluar'
+            exit 3010
+        }
 
         $versionOutput = & $WslExe --version 2>&1
         $versionExit = $LASTEXITCODE

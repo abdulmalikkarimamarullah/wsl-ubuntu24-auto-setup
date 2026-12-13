@@ -132,6 +132,52 @@ wsl.exe --list --running
 
 Jika Ubuntu muncul sebagai `Running` tanpa kamu membuka terminal Ubuntu secara manual, trigger auto-start bekerja.
 
+### Jika muncul pesan `Task 'Ubuntu-24.04 KeepAlive' tidak ditemukan`
+
+Pesan ini berarti Windows tidak menemukan task dengan nama persis tersebut. Jangan langsung menyimpulkan Task Scheduler rusak: task mungkin belum dibuat oleh installer, dibuat di akun Windows lain, atau tersimpan dengan nama/lokasi berbeda.
+
+Buka **PowerShell sebagai Administrator** dan jalankan pemeriksaan berikut:
+
+```powershell
+Write-Host "`n=== 1. Cari task terkait WSL/Ubuntu ===" -ForegroundColor Cyan
+Get-ScheduledTask |
+    Where-Object {
+        $_.TaskName -match 'Ubuntu|WSL|KeepAlive' -or
+        $_.TaskPath -match 'Ubuntu|WSL'
+    } |
+    Select-Object TaskName, TaskPath, State |
+    Format-Table -AutoSize
+
+Write-Host "`n=== 2. Periksa distro Ubuntu ===" -ForegroundColor Cyan
+wsl.exe --list --verbose
+
+Write-Host "`n=== 3. Periksa dukungan virtualisasi CPU ===" -ForegroundColor Cyan
+Get-CimInstance Win32_Processor |
+    Select-Object Name, VirtualizationFirmwareEnabled,
+        VMMonitorModeExtensions,
+        SecondLevelAddressTranslationExtensions |
+    Format-List
+
+Write-Host "`n=== 4. Periksa status hypervisor Windows ===" -ForegroundColor Cyan
+bcdedit.exe /enum '{current}' | Select-String 'hypervisorlaunchtype'
+```
+
+**Interpretasi hasil:**
+
+- Tidak ada task terkait WSL/Ubuntu dan Ubuntu belum terdaftar: instalasi distro belum selesai. Selesaikan prasyarat virtualisasi dan jalankan installer kembali.
+- Tidak ada task terkait WSL/Ubuntu tetapi `Ubuntu-24.04` sudah terdaftar: bagian pembuatan Scheduled Task belum berhasil dijalankan. Periksa output/error installer; setelah penyebabnya diperbaiki, jalankan installer kembali agar task dibuat.
+- Task ditemukan dengan nama atau `TaskPath` berbeda: periksa task tersebut sebelum membuat task baru. Jangan membuat task duplikat.
+- `VirtualizationFirmwareEnabled` bernilai `False`: Windows belum mendeteksi virtualisasi firmware. Pastikan Intel VT-x/AMD-V aktif di BIOS/UEFI, simpan perubahan, lalu lakukan shutdown penuh dan nyalakan kembali PC. Jika tetap `False`, periksa versi BIOS dan dukungan motherboard.
+- `VMMonitorModeExtensions` dan `SecondLevelAddressTranslationExtensions` juga perlu diperiksa; dukungan firmware virtualisasi saja tidak cukup jika prasyarat CPU/platform tidak terpenuhi.
+
+Setelah task berhasil dibuat, verifikasi dengan:
+
+```powershell
+Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" |
+    Select-Object TaskName, TaskPath, State
+wsl.exe --list --running
+```
+
 ### Jika task tidak berjalan
 
 Periksa log Task Scheduler:

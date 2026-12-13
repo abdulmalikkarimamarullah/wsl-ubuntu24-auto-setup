@@ -98,11 +98,11 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: web-first / version-detection-v3' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v4 / exit-code detection / HTTP 403 non-fatal' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
-    $modernWsl = ($versionText -match '(?i)WSL\s+version\s*:\s*\d+\.\d+') -or ($versionText -match '(?i)Kernel\s+version\s*:\s*\d+\.\d+')
+    $modernWsl = ($versionExit -eq 0)
 
     if (-not $modernWsl) {
         Write-Host 'WSL modern belum terdeteksi. Mencoba jalur download langsung dari web terlebih dahulu...' -ForegroundColor Yellow
@@ -122,7 +122,7 @@ try {
         $versionOutput = & $WslExe --version 2>&1
         $versionExit = $LASTEXITCODE
         $versionText = ($versionOutput -join "`n")
-        $modernWsl = ($versionText -match '(?i)WSL\s+version\s*:\s*\d+\.\d+') -or ($versionText -match '(?i)Kernel\s+version\s*:\s*\d+\.\d+')
+        $modernWsl = ($versionExit -eq 0)
 
         if (-not $modernWsl) {
             Write-Host 'Jalur web belum membuat CLI WSL modern terdeteksi. Mencoba winget sebagai alternatif...' -ForegroundColor Yellow
@@ -152,7 +152,7 @@ try {
             $versionOutput = & $WslExe --version 2>&1
             $versionExit = $LASTEXITCODE
             $versionText = ($versionOutput -join "`n")
-            $modernWsl = ($versionText -match '(?i)WSL\s+version\s*:\s*\d+\.\d+') -or ($versionText -match '(?i)Kernel\s+version\s*:\s*\d+\.\d+')
+            $modernWsl = ($versionExit -eq 0)
 
             if (-not $modernWsl) {
                 $combinedUpdateText = "$webUpdateText`n$wingetText"
@@ -168,8 +168,17 @@ try {
     } else {
         Write-Host (($versionOutput | Select-Object -First 5) -join "`n")
         Write-Host 'WSL modern terdeteksi. Memeriksa pembaruan melalui web-download...' -ForegroundColor Cyan
-        & $WslExe --update --web-download 2>&1 | Out-Host
-        if ($LASTEXITCODE -ne 0) { Write-Host 'Pembaruan tidak tersedia atau gagal; versi WSL yang sudah terpasang tetap digunakan.' -ForegroundColor Yellow }
+        $updateOutput = & $WslExe --update --web-download 2>&1
+        $updateExit = $LASTEXITCODE
+        $updateText = ($updateOutput -join "`n")
+        $updateOutput | Out-Host
+        if ($updateExit -ne 0) {
+            if ($updateText -match '(?i)403|FORBIDDEN|HTTP_E_STATUS_FORBIDDEN') {
+                Write-Host 'Server update WSL menolak akses (HTTP 403). Ini bukan kegagalan instalasi WSL; melanjutkan dengan versi yang sudah terpasang.' -ForegroundColor Yellow
+            } else {
+                Write-Host 'Pembaruan WSL tidak tersedia/gagal; melanjutkan dengan versi yang sudah terpasang.' -ForegroundColor Yellow
+            }
+        }
     }
 
     Write-Step 'Mengatur WSL 2 sebagai default'

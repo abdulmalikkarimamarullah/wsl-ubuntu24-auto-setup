@@ -61,6 +61,60 @@ Jika installer menyatakan Windows perlu restart:
 
 Jangan menghapus atau unregister distro Ubuntu untuk mengatasi pesan restart tersebut.
 
+## Cek WSL aktif atau tidak
+
+Jalankan di PowerShell untuk memeriksa status WSL, distro yang terpasang, distro yang sedang berjalan, dan task auto-start:
+
+```powershell
+Write-Host "`n=== 1. Status WSL ===" -ForegroundColor Cyan
+wsl.exe --status
+
+Write-Host "`n=== 2. Distro terpasang ===" -ForegroundColor Cyan
+wsl.exe --list --verbose
+
+Write-Host "`n=== 3. Distro yang sedang berjalan ===" -ForegroundColor Cyan
+wsl.exe --list --running
+
+Write-Host "`n=== 4. Status Ubuntu 24.04 ===" -ForegroundColor Cyan
+$running = wsl.exe --list --running --quiet
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "GAGAL membaca status WSL." -ForegroundColor Red
+} elseif (($running -join " ") -match "Ubuntu-24\.04") {
+    Write-Host "AKTIF: Ubuntu-24.04 sedang berjalan." -ForegroundColor Green
+} else {
+    Write-Host "TIDAK AKTIF: Ubuntu-24.04 belum berjalan." -ForegroundColor Yellow
+}
+
+Write-Host "`n=== 5. Status task auto-start ===" -ForegroundColor Cyan
+$task = Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" -ErrorAction SilentlyContinue
+if ($task) {
+    $task | Select-Object TaskName, State
+} else {
+    Write-Host "Task KeepAlive tidak ditemukan." -ForegroundColor Red
+}
+```
+
+**Cara membaca hasil:**
+
+- Ubuntu muncul pada `wsl --list --verbose` tetapi tidak muncul pada `wsl --list --running`: distro terpasang tetapi sedang tidak berjalan.
+- Ubuntu muncul pada `wsl --list --running`: distro sedang aktif.
+- Task KeepAlive berstatus `Running`: proses penjaga WSL sedang berjalan. Ini berbeda dari status distro.
+- Task tidak ditemukan: auto-start belum didaftarkan. Ikuti bagian **Jika task KeepAlive tidak ditemukan**.
+
+Untuk memulai Ubuntu secara manual:
+
+```powershell
+wsl.exe -d Ubuntu-24.04
+```
+
+Untuk menghentikan semua distro WSL secara manual:
+
+```powershell
+wsl.exe --shutdown
+```
+
+Jangan jalankan perintah shutdown ketika layanan Ubuntu sedang dibutuhkan.
+
 ## Verifikasi setelah instalasi
 
 Jalankan di PowerShell:

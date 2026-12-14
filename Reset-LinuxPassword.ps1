@@ -26,7 +26,7 @@ try {
 
     $raw = & $WslExe --list --quiet 2>&1
     $listExit = $LASTEXITCODE
-    $distros = @( (($raw -join "`n") -replace "`0", "") -split "`r? `n" |
+    $distros = @( (($raw -join "`n") -replace "`0", "") -split "`r?`n" |
         ForEach-Object { $_.Trim() } | Where-Object { $_ } )
     if ($listExit -ne 0 -or $distros.Count -eq 0) {
         throw "Tidak ada distro WSL terdaftar atau WSL belum siap."

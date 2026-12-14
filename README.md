@@ -400,6 +400,42 @@ Juga periksa apakah task menggunakan akun Windows yang benar dan apakah status t
 
 - [Setup-WSL-Ubuntu24.ps1](./Setup-WSL-Ubuntu24.ps1) — installer utama.
 
+### Instalasi cepat reset password (PowerShell)
+
+Jalankan blok berikut di PowerShell. Script reset akan diunduh ke folder TEMP, diperiksa keberadaannya, lalu dieksekusi. Tidak perlu GitHub CLI atau login GitHub.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$Url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/main/Reset-LinuxPassword.ps1"
+$File = Join-Path $env:TEMP 'Reset-LinuxPassword.ps1'
+
+try {
+    Write-Host "Mengunduh script reset password..." -ForegroundColor Cyan
+    curl.exe -fL --retry 2 --retry-delay 2 $Url -o $File
+
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $File)) {
+        throw "Download script gagal. Periksa koneksi dan URL."
+    }
+
+    $Content = Get-Content -LiteralPath $File -Raw
+    if ($Content -notmatch 'WSL Linux Password Reset') {
+        Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
+        throw "File yang diunduh bukan script reset password yang diharapkan."
+    }
+
+    Unblock-File -LiteralPath $File -ErrorAction SilentlyContinue
+    Write-Host "Download berhasil. Menjalankan reset password..." -ForegroundColor Green
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $File
+    if ($LASTEXITCODE -ne 0) {
+        throw "Script reset password gagal dengan exit code $LASTEXITCODE."
+    }
+}
+catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    exit 1
+}
+```
+
 ## Reset password user Linux (tanpa instal ulang Ubuntu)
 
 Gunakan script terpisah ini jika password Linux untuk `sudo` terlupa, salah, atau perlu diganti. Script menjalankan `chpasswd` sebagai root WSL, sehingga tidak membutuhkan password lama dan tidak menghapus distro maupun data.

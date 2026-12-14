@@ -438,7 +438,7 @@ catch {
 
 ## Reset password user Linux (tanpa instal ulang Ubuntu)
 
-Gunakan script terpisah ini jika password Linux untuk `sudo` terlupa, salah, atau perlu diganti. Script menjalankan `chpasswd` sebagai root WSL, sehingga tidak membutuhkan password lama dan tidak menghapus distro maupun data.
+Gunakan script terpisah ini jika password Linux untuk `sudo` terlupa, salah, atau perlu diganti. Script menjalankan utilitas Linux `passwd` secara interaktif sebagai root WSL, sehingga tidak membutuhkan password lama dan tidak menghapus distro maupun data.
 
 File: [`Reset-LinuxPassword.ps1`](Reset-LinuxPassword.ps1)
 
@@ -505,15 +505,10 @@ Pastikan nama distro dan username sesuai dengan hasil pemeriksaan. Jangan menjal
 Reset password for an existing Linux user in WSL.
 Default distro: Ubuntu-24.04
 Run in Windows PowerShell. Windows Administrator rights are not normally required.
+The password is changed interactively by Linux passwd as WSL root.
 #>
 $ErrorActionPreference = 'Stop'
 $WslExe = Join-Path $env:WINDIR 'System32\wsl.exe'
-
-function ConvertTo-PlainText([Security.SecureString]$Secure) {
-    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
-    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-}
 
 function Invoke-Wsl {
     param([string[]]$WslArgs)
@@ -525,35 +520,11 @@ function Invoke-Wsl {
     return ,@($output)
 }
 
-function Set-LinuxPasswordFromStdin {
-    param([string]$Distro, [string]$UserName, [string]$Password)
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $script:WslExe
-    $psi.Arguments = "-d `"$Distro`" -u root --exec /usr/sbin/chpasswd"
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = $true
-    $psi.RedirectStandardError = $true
-    $psi.CreateNoWindow = $true
-
-    $process = New-Object System.Diagnostics.Process
-    $process.StartInfo = $psi
-    [void]$process.Start()
-    try {
-        $process.StandardInput.WriteLine("${UserName}:$Password")
-        $process.StandardInput.Close()
-        $stderr = $process.StandardError.ReadToEnd()
-        $process.WaitForExit()
-        if ($process.ExitCode -ne 0) {
-            throw "chpasswd gagal (exit $($process.ExitCode)): $stderr"
-        }
-    } finally {
-        $process.Dispose()
-    }
-}
-
 try {
     Write-Host "`n=== WSL Linux Password Reset ===" -ForegroundColor Cyan
-    if (-not (Test-Path -LiteralPath $WslExe)) { throw "wsl.exe tidak ditemukan: $WslExe" }
+    if (-not (Test-Path -LiteralPath $WslExe)) {
+        throw "wsl.exe tidak ditemukan: $WslExe"
+    }
 
     $raw = & $WslExe --list --quiet 2>&1
     $listExit = $LASTEXITCODE
@@ -565,8 +536,9 @@ try {
 
     $distro = 'Ubuntu-24.04'
     if ($distros -notcontains $distro) {
-        if ($distros.Count -eq 1) { $distro = $distros[0] }
-        else {
+        if ($distros.Count -eq 1) {
+            $distro = $distros[0]
+        } else {
             Write-Host "`nDistro tersedia:"
             for ($i = 0; $i -lt $distros.Count; $i++) {
                 Write-Host ("  {0}. {1}" -f ($i + 1), $distros[$i])
@@ -581,14 +553,21 @@ try {
     Write-Host "Distro: $distro" -ForegroundColor Green
 
     $null = Invoke-Wsl -WslArgs @('-d', $distro, '-u', 'root', '--exec', '/usr/bin/id', '-u')
+
     $uid1000 = & $WslExe -d $distro -u root --exec /usr/bin/getent passwd 1000 2>$null
+    $uidExit = $LASTEXITCODE
     $suggestedUser = $null
-    if ($LASTEXITCODE -eq 0 -and $uid1000) { $suggestedUser = (($uid1000 -join "`n") -split ':')[0] }
+    if ($uidExit -eq 0 -and $uid1000) {
+        $suggestedUser = (($uid1000 -join "`n") -split ':')[0]
+    }
 
     if ($suggestedUser) {
         $entered = Read-Host "Username Linux (Enter untuk '$suggestedUser')"
-        if ([string]::IsNullOrWhiteSpace($entered)) { $linuxUser = $suggestedUser }
-        else { $linuxUser = $entered.Trim() }
+        if ([string]::IsNullOrWhiteSpace($entered)) {
+            $linuxUser = $suggestedUser
+        } else {
+            $linuxUser = $entered.Trim()
+        }
     } else {
         $linuxUser = (Read-Host 'Username Linux yang akan di-reset').Trim()
     }
@@ -598,40 +577,33 @@ try {
     }
 
     $userCheck = & $WslExe -d $distro -u root --exec /usr/bin/id -u $linuxUser 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $userCheck) {
+    $userExit = $LASTEXITCODE
+    if ($userExit -ne 0 -or -not $userCheck) {
         throw "User '$linuxUser' tidak ditemukan. Tidak ada akun yang diubah."
     }
 
-    Write-Host "Akan mengubah password user '$linuxUser'." -ForegroundColor Yellow
-    $done = $false
-    for ($attempt = 1; $attempt -le 3 -and -not $done; $attempt++) {
-        $s1 = Read-Host 'Masukkan password baru' -AsSecureString
-        $s2 = Read-Host 'Ulangi password baru' -AsSecureString
-        $p1 = ConvertTo-PlainText $s1
-        $p2 = ConvertTo-PlainText $s2
-        try {
-            if ($p1 -ne $p2) { throw 'Kedua password tidak sama.' }
-            if ([string]::IsNullOrWhiteSpace($p1) -or $p1.Contains(':') -or $p1.Contains("`n") -or $p1.Contains("`r")) {
-                throw 'Password kosong atau mengandung titik dua/baris baru yang tidak didukung.'
-            }
+    Write-Host "`nAkan mengubah password user '$linuxUser' pada distro '$distro'." -ForegroundColor Yellow
+    Write-Host 'Masukkan password baru langsung pada prompt Linux. Karakter password tidak akan ditampilkan.' -ForegroundColor Cyan
+    Write-Host 'Jangan tutup jendela PowerShell sampai proses selesai.' -ForegroundColor Cyan
 
-            Set-LinuxPasswordFromStdin -Distro $distro -UserName $linuxUser -Password $p1
-            $status = & $WslExe -d $distro -u root --exec /usr/bin/passwd -S $linuxUser 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "Verifikasi gagal: $($status -join ' ')" }
-            $fields = (($status -join ' ').Trim() -split '\s+')
-            if ($fields.Count -lt 2 -or $fields[1] -ne 'P') {
-                throw "Password belum berstatus aktif: $($status -join ' ')"
-            }
-            $done = $true
-            Write-Host "`nPassword berhasil diubah dan diverifikasi." -ForegroundColor Green
-        } catch {
-            if ($attempt -eq 3) { throw }
-            Write-Host "Percobaan $attempt gagal: $($_.Exception.Message)" -ForegroundColor Yellow
-        } finally {
-            $p1 = $null; $p2 = $null; $s1 = $null; $s2 = $null
-        }
+    & $WslExe -d $distro -u root --exec /usr/bin/passwd $linuxUser
+    $passwdExit = $LASTEXITCODE
+    if ($passwdExit -ne 0) {
+        throw "Perintah passwd gagal (exit $passwdExit). Password belum dapat dipastikan berubah."
     }
 
+    $status = & $WslExe -d $distro -u root --exec /usr/bin/passwd -S $linuxUser 2>&1
+    $statusExit = $LASTEXITCODE
+    if ($statusExit -ne 0) {
+        throw "Perintah passwd berhasil keluar, tetapi verifikasi status gagal: $($status -join ' ')"
+    }
+
+    $fields = (($status -join ' ').Trim() -split '\s+')
+    if ($fields.Count -lt 2 -or $fields[1] -ne 'P') {
+        throw "Status password belum terverifikasi aktif: $($status -join ' ')"
+    }
+
+    Write-Host "`nPassword berhasil diubah dan diverifikasi." -ForegroundColor Green
     Write-Host "Distro: $distro"
     Write-Host "User  : $linuxUser"
     Write-Host 'Password baru dapat digunakan untuk sudo.'
@@ -639,11 +611,11 @@ try {
     Write-Host "`nRESET PASSWORD GAGAL: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
+
 Write-Host "`nSelesai. Tekan Enter untuk keluar."
 [void](Read-Host)
 exit 0
 ```
-
 Catatan:
 - Script hanya mengganti password user Linux yang sudah ada.
 - Script tidak membuat ulang user, mengubah default user, menghapus distro, atau menghapus data.

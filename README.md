@@ -10,7 +10,7 @@ Script dirancang agar dapat dijalankan ulang dengan aman. Script tidak menjalank
 2. Salin seluruh perintah berikut dan tekan Enter:
 
 ```powershell
-$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/c898545a1978e7100b8fee0bb1216b3800353939/Setup-WSL-Ubuntu24.ps1"
+$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/fe87431a53e7d0576006deed2a5bec81ddcf982b/Setup-WSL-Ubuntu24.ps1"
 $file = "$env:TEMP\Setup-WSL-Ubuntu24.ps1"
 
 curl.exe -fL $url -o $file
@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $content = Get-Content -Raw $file
 
-if ($content -notmatch "v4 / exit-code detection") {
+if ($content -notmatch "v5 / WinGet-first fallback") {
     throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
 }
 
@@ -35,7 +35,7 @@ Perintah tersebut mengambil script dari commit tertentu, bukan dari file lokal a
 ## Yang dilakukan installer
 
 - Memeriksa fitur Windows **Windows Subsystem for Linux** dan **Virtual Machine Platform**; mengaktifkannya jika belum aktif.
-- Memeriksa versi WSL dan mencoba pembaruan melalui jalur download web; menggunakan `winget` sebagai alternatif bila diperlukan.
+- Jika WSL CLI modern belum tersedia, memasang paket `Microsoft.WSL` melalui `winget` terlebih dahulu; mencoba `wsl --update --web-download` sebagai fallback jika WinGet tidak tersedia atau belum berhasil.
 - Mengenali WSL modern berdasarkan keberhasilan `wsl --version` (exit code 0), bukan mencocokkan format teks output yang dapat berbeda antarversi/lingkungan.
 - Jika server update WSL mengembalikan HTTP 403 (`HTTP_E_STATUS_FORBIDDEN`), installer menganggapnya sebagai akses update yang ditolak, bukan kegagalan instalasi WSL; konfigurasi tetap dilanjutkan jika `wsl --version` berhasil.
 - Jika Windows meminta restart setelah pemasangan/pembaruan WSL, installer berhenti dengan instruksi restart. Setelah masuk Windows kembali, jalankan perintah instalasi di atas lagi.
@@ -94,7 +94,7 @@ wsl --version
 wsl --status
 ```
 
-Jika `wsl --version` masih gagal atau WSL belum terdeteksi, jangan lanjutkan ke instalasi Ubuntu. Simpan pesan error lengkap untuk diagnosis.
+Jika `wsl --version` masih gagal atau WSL belum terdeteksi, installer mencoba jalur `wsl --update --web-download` sebagai fallback. Jika kedua jalur gagal, jangan lanjutkan ke instalasi Ubuntu. Simpan pesan error lengkap untuk diagnosis.
 
 ### 3. Bedakan HTTP 403 GitHub API dan HTTP 403 pembaruan WSL
 
@@ -512,83 +512,89 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v4 / exit-code detection / HTTP 403 non-fatal' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v5 / WinGet-first fallback / HTTP 403 non-fatal' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
     $modernWsl = ($versionExit -eq 0)
 
     if (-not $modernWsl) {
-        Write-Host 'WSL modern belum terdeteksi. Mencoba jalur download langsung dari web terlebih dahulu...' -ForegroundColor Yellow
-        $webUpdateOutput = & $WslExe --update --web-download 2>&1
-        $webUpdateExit = $LASTEXITCODE
-        $webUpdateText = ($webUpdateOutput -join "`n")
-        $webUpdateOutput | Out-Host
+        Write-Host 'WSL modern belum terdeteksi. Mencoba memasang paket Microsoft.WSL melalui WinGet terlebih dahulu...' -ForegroundColor Yellow
+        $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+        $wingetText = ''
+        $wingetExit = $null
 
-        # A successful package install can still require a Windows reboot.
-        if ("$webUpdateText" -match '(?i)finishing an upgrade|restart is required|restart required|reboot required|restart your computer') {
-            Write-Host "`nWSL sedang menyelesaikan upgrade dan Windows meminta restart." -ForegroundColor Yellow
-            Write-Host 'Restart Windows, login kembali, lalu jalankan ulang script ini. Jangan uninstall atau unregister Ubuntu.' -ForegroundColor Yellow
-            Read-Host 'Tekan Enter untuk keluar'
-            exit 3010
-        }
+        if ($winget) {
+            $wingetOutput = & winget.exe install --exact --id Microsoft.WSL --source winget --accept-source-agreements --accept-package-agreements 2>&1
+            $wingetExit = $LASTEXITCODE
+            $wingetText = ($wingetOutput -join "`n")
+            $wingetOutput | Out-Host
 
-        $versionOutput = & $WslExe --version 2>&1
-        $versionExit = $LASTEXITCODE
-        $versionText = ($versionOutput -join "`n")
-        $modernWsl = ($versionExit -eq 0)
-
-        if (-not $modernWsl) {
-            Write-Host 'Jalur web belum membuat CLI WSL modern terdeteksi. Mencoba winget sebagai alternatif...' -ForegroundColor Yellow
-            $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
-            if ($winget) {
-                $wingetOutput = & winget.exe install --exact --id Microsoft.WSL --source winget --accept-source-agreements --accept-package-agreements 2>&1
-                $wingetExit = $LASTEXITCODE
-                $wingetText = ($wingetOutput -join "`n")
-                $wingetOutput | Out-Host
-
-                if ($wingetText -match '(?i)restart is required|restart required|reboot required|restart your computer') {
-                    Write-Host "`nWSL berhasil dipasang/diperbarui, tetapi Windows meminta restart agar paket baru aktif." -ForegroundColor Yellow
-                    Write-Host 'Restart Windows sekarang. Setelah login, jalankan ulang script yang sama. Tidak ada distro yang dihapus.' -ForegroundColor Yellow
-                    Read-Host 'Tekan Enter untuk keluar'
-                    exit 3010
-                }
-            } else {
-                $wingetText = 'winget tidak tersedia.'
+            if ($wingetExit -ne 0) {
+                Write-Host 'Perintah WinGet install belum berhasil. Mencoba jalur upgrade untuk menangani paket yang mungkin sudah terdaftar...' -ForegroundColor Yellow
+                $wingetUpgradeOutput = & winget.exe upgrade --exact --id Microsoft.WSL --source winget --accept-source-agreements --accept-package-agreements 2>&1
+                $wingetUpgradeExit = $LASTEXITCODE
+                $wingetUpgradeText = ($wingetUpgradeOutput -join "`n")
+                $wingetUpgradeOutput | Out-Host
+                $wingetText = "$wingetText`n$wingetUpgradeText"
+                $wingetExit = $wingetUpgradeExit
             }
 
-            Write-Host 'Mencoba kembali update WSL melalui web-download...' -ForegroundColor Cyan
-            $webUpdateOutput = & $WslExe --update --web-download 2>&1
-            $webUpdateExit = $LASTEXITCODE
-            $webUpdateText = ($webUpdateOutput -join "`n")
-            $webUpdateOutput | Out-Host
+            if ($wingetText -match '(?i)restart is required|restart required|reboot required|restart your computer|restart to complete') {
+                Write-Host "`nWinGet memasang/memperbarui WSL dan Windows meminta restart." -ForegroundColor Yellow
+                Write-Host 'Restart Windows, login kembali, lalu jalankan ulang script yang sama. Jangan uninstall atau unregister Ubuntu.' -ForegroundColor Yellow
+                Read-Host 'Tekan Enter untuk keluar'
+                exit 3010
+            }
 
+            Start-Sleep -Seconds 2
             $versionOutput = & $WslExe --version 2>&1
             $versionExit = $LASTEXITCODE
             $versionText = ($versionOutput -join "`n")
             $modernWsl = ($versionExit -eq 0)
 
-            if (-not $modernWsl) {
-                $combinedUpdateText = "$webUpdateText`n$wingetText"
-                if ($combinedUpdateText -match '(?i)already installed|most recent version|restart|reboot|update is required') {
-                    Write-Host "`nPaket WSL tampaknya sudah terpasang, tetapi Windows belum memuat versi CLI yang baru." -ForegroundColor Yellow
-                    Write-Host 'Lakukan restart Windows, lalu jalankan ulang script. Jangan uninstall atau unregister Ubuntu.' -ForegroundColor Yellow
-                    Read-Host 'Tekan Enter untuk keluar'
-                    exit 3010
-                }
-                throw "WSL modern belum berhasil terdeteksi. Web update exit: $webUpdateExit. Winget exit: $wingetExit. Periksa koneksi internet/Windows Update, lalu restart dan coba lagi. Detail: $versionText"
+            if ($modernWsl) {
+                Write-Host 'Paket WSL berhasil terdeteksi setelah proses WinGet.' -ForegroundColor Green
+            } else {
+                Write-Host 'WinGet belum membuat CLI WSL modern terdeteksi. Beralih ke pembaruan langsung WSL sebagai fallback...' -ForegroundColor Yellow
             }
+        } else {
+            $wingetText = 'winget.exe tidak tersedia.'
+            Write-Host 'WinGet tidak tersedia. Beralih ke pembaruan langsung WSL sebagai fallback...' -ForegroundColor Yellow
+        }
+
+        if (-not $modernWsl) {
+            $webUpdateOutput = & $WslExe --update --web-download 2>&1
+            $webUpdateExit = $LASTEXITCODE
+            $webUpdateText = ($webUpdateOutput -join "`n")
+            $webUpdateOutput | Out-Host
+
+            if ($webUpdateText -match '(?i)finishing an upgrade|restart is required|restart required|reboot required|restart your computer') {
+                Write-Host "`nPembaruan WSL sedang diselesaikan dan Windows meminta restart." -ForegroundColor Yellow
+                Write-Host 'Restart Windows, login kembali, lalu jalankan ulang script. Jangan uninstall atau unregister Ubuntu.' -ForegroundColor Yellow
+                Read-Host 'Tekan Enter untuk keluar'
+                exit 3010
+            }
+
+            $versionOutput = & $WslExe --version 2>&1
+            $versionExit = $LASTEXITCODE
+            $versionText = ($versionOutput -join "`n")
+            $modernWsl = ($versionExit -eq 0)
+        }
+
+        if (-not $modernWsl) {
+            throw "WSL modern belum berhasil dipasang/dideteksi. WinGet exit: $wingetExit. Web update exit: $webUpdateExit. Periksa sumber WinGet, koneksi internet, atau Windows Update; restart jika diminta. Detail: $versionText"
         }
     } else {
         Write-Host (($versionOutput | Select-Object -First 5) -join "`n")
-        Write-Host 'WSL modern terdeteksi. Memeriksa pembaruan melalui web-download...' -ForegroundColor Cyan
+        Write-Host 'WSL modern sudah terdeteksi. Memeriksa pembaruan opsional melalui web-download...' -ForegroundColor Cyan
         $updateOutput = & $WslExe --update --web-download 2>&1
         $updateExit = $LASTEXITCODE
         $updateText = ($updateOutput -join "`n")
         $updateOutput | Out-Host
         if ($updateExit -ne 0) {
             if ($updateText -match '(?i)403|FORBIDDEN|HTTP_E_STATUS_FORBIDDEN') {
-                Write-Host 'Server update WSL menolak akses (HTTP 403). Ini bukan kegagalan instalasi WSL; melanjutkan dengan versi yang sudah terpasang.' -ForegroundColor Yellow
+                Write-Host 'Server update WSL menolak akses (HTTP 403). Melanjutkan dengan paket WSL yang sudah terpasang.' -ForegroundColor Yellow
             } else {
                 Write-Host 'Pembaruan WSL tidak tersedia/gagal; melanjutkan dengan versi yang sudah terpasang.' -ForegroundColor Yellow
             }

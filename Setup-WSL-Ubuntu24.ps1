@@ -98,7 +98,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v6 / WinGet-first fallback / Linux password reset / HTTP 403 non-fatal' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v7 / skip repeat WSL update / detect pending upgrade / safe resume' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
@@ -173,18 +173,21 @@ try {
         }
     } else {
         Write-Host (($versionOutput | Select-Object -First 5) -join "`n")
-        Write-Host 'WSL modern sudah terdeteksi. Memeriksa pembaruan opsional melalui web-download...' -ForegroundColor Cyan
-        $updateOutput = & $WslExe --update --web-download 2>&1
-        $updateExit = $LASTEXITCODE
-        $updateText = ($updateOutput -join "`n")
-        $updateOutput | Out-Host
-        if ($updateExit -ne 0) {
-            if ($updateText -match '(?i)403|FORBIDDEN|HTTP_E_STATUS_FORBIDDEN') {
-                Write-Host 'Server update WSL menolak akses (HTTP 403). Melanjutkan dengan paket WSL yang sudah terpasang.' -ForegroundColor Yellow
-            } else {
-                Write-Host 'Pembaruan WSL tidak tersedia/gagal; melanjutkan dengan versi yang sudah terpasang.' -ForegroundColor Yellow
-            }
-        }
+        Write-Host 'WSL modern sudah terdeteksi. Pembaruan otomatis dilewati agar setup ulang tidak memicu upgrade berulang.' -ForegroundColor Green
+    }
+
+    Write-Step 'Memeriksa apakah WSL masih menyelesaikan upgrade'
+    $preflightOutput = & $WslExe --list --quiet 2>&1
+    $preflightExit = $LASTEXITCODE
+    $preflightText = ($preflightOutput -join "`n")
+    if ($preflightText -match '(?i)finishing (an )?upgrade|upgrade is (in )?progress|restart (is )?required|reboot required') {
+        Write-Host "`nWSL masih menyelesaikan upgrade dan belum siap menerima perintah." -ForegroundColor Yellow
+        Write-Host 'Restart Windows satu kali, tunggu Windows siap, lalu jalankan ulang installer. Update WSL tidak akan diulang jika WSL modern sudah terpasang.' -ForegroundColor Yellow
+        Read-Host 'Tekan Enter untuk keluar'
+        exit 3010
+    }
+    if ($preflightExit -ne 0) {
+        throw "Pemeriksaan kesiapan WSL gagal: $preflightText"
     }
 
     Write-Step 'Mengatur WSL 2 sebagai default'

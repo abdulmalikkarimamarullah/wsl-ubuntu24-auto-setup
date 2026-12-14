@@ -50,6 +50,81 @@ Perintah tersebut mengambil script dari commit tertentu, bukan dari file lokal a
 - Pada kondisi charger/AC: mengatur layar mati setelah 5 menit, menonaktifkan sleep dan hibernate otomatis, serta mengatur aksi tutup lid menjadi *Do nothing*.
 - Tidak mengubah pengaturan daya ketika menggunakan baterai.
 
+## Troubleshooting: WSL belum terpasang atau update gagal (HTTP 403)
+
+Jika installer berhenti dengan pesan seperti:
+
+- `Windows Subsystem for Linux must be updated to the latest version`
+- `wsl --status` menyatakan WSL belum terpasang
+- `wsl --list --verbose` meminta pembaruan WSL terlebih dahulu
+
+Jangan langsung menghapus distro atau mengulang instalasi Ubuntu. Selesaikan pemasangan paket WSL terlebih dahulu.
+
+### 1. Periksa kondisi Windows dan WinGet
+
+Buka **PowerShell sebagai Administrator**, lalu jalankan:
+
+```powershell
+winver
+winget --version
+winget source list
+wsl --status
+```
+
+Windows 10/11 harus memenuhi persyaratan WSL. Pastikan WinGet tersedia dan sumber paketnya dapat diakses.
+
+### 2. Pasang atau perbarui paket WSL melalui WinGet
+
+Jalankan:
+
+```powershell
+winget install --id Microsoft.WSL --exact --source winget --accept-source-agreements --accept-package-agreements
+```
+
+Jika WinGet menyatakan paket sudah terpasang, periksa pembaruan paket:
+
+```powershell
+winget upgrade --id Microsoft.WSL --exact --source winget --accept-source-agreements --accept-package-agreements
+```
+
+Jika Windows meminta restart, simpan pekerjaan lalu restart Windows. Setelah login kembali, buka PowerShell sebagai Administrator dan periksa:
+
+```powershell
+wsl --version
+wsl --status
+```
+
+Jika `wsl --version` masih gagal atau WSL belum terdeteksi, jangan lanjutkan ke instalasi Ubuntu. Simpan pesan error lengkap untuk diagnosis.
+
+### 3. Bedakan HTTP 403 GitHub API dan HTTP 403 pembaruan WSL
+
+Kedua pesan ini tidak otomatis berasal dari layanan atau penyebab yang sama.
+
+Jika menjalankan:
+
+```powershell
+curl.exe -I https://api.github.com/repos/microsoft/WSL/releases/latest
+```
+
+dan hasilnya memuat:
+
+- `403 rate limit exceeded`
+- `X-RateLimit-Remaining: 0`
+
+artinya kuota permintaan GitHub API anonim telah habis. Permintaan ke endpoint API tersebut dapat ditolak sampai kuotanya pulih. Mengulang perintah yang sama berkali-kali tidak menyelesaikan masalah.
+
+Namun, hasil tersebut **tidak membuktikan** bahwa HTTP 403 dari `wsl --update` berasal dari GitHub API. Catat perintah yang menghasilkan 403 dan pesan lengkapnya. Jangan menyamakan kegagalan GitHub API dengan kegagalan paket WSL.
+
+Perintah instalasi cepat pada README mengambil file script dari GitHub Raw, bukan dari endpoint GitHub API `/repos/.../releases/latest`. Karena itu, rate limit API tidak otomatis berarti unduhan file script dari GitHub Raw juga gagal.
+
+### 4. Jalankan kembali installer
+
+Setelah `wsl --version` berhasil dan Windows tidak lagi meminta pembaruan WSL, jalankan ulang installer menggunakan metode instalasi cepat atau file lokal yang sudah disiapkan.
+
+Installer akan memeriksa ulang fitur Windows, WSL, dan Ubuntu 24.04. Script tidak menjalankan `wsl --unregister`, reset, atau penghapusan distro yang sudah ada.
+
+**Jangan menghapus distro Ubuntu atau melakukan reset WSL sebagai langkah awal troubleshooting.** Jika pemasangan paket WSL melalui WinGet gagal, catat output lengkap dari perintah WinGet, versi Windows, dan hasil `wsl --version` untuk pemeriksaan lebih lanjut.
+
 ## Jika diminta restart
 
 Jika installer menyatakan Windows perlu restart:

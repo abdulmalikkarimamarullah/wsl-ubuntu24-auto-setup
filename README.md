@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $content = Get-Content -Raw $file
 
-if ($content -notmatch "v7 / skip repeat WSL update / detect pending upgrade") {
+if ($content -notmatch "v8 / hidden background KeepAlive / skip repeat WSL update") {
     throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
 }
 
@@ -46,7 +46,7 @@ Perintah tersebut mengambil script dari commit tertentu, bukan dari file lokal a
 - Mengaktifkan `systemd` dan menetapkan default user pada Ubuntu.
 - Mengatur konfigurasi idle WSL agar instance/VM tidak dihentikan otomatis karena idle.
 - Mengaktifkan service `ssh`, `cron`, `tailscaled`, dan `onvif-agent` hanya jika unit service tersebut memang tersedia di Ubuntu.
-- Membuat Scheduled Task **Ubuntu-24.04 KeepAlive** dengan trigger **At log on**, agar Ubuntu dimulai setelah user Windows login.
+- Membuat `C:\ProgramData\WSL-Setup\KeepAlive.vbs` dan Scheduled Task **Ubuntu-24.04 KeepAlive** dengan trigger **At log on**. Task memakai `wscript.exe` tanpa jendela console untuk menjalankan WSL di background; proses WScript menunggu proses Ubuntu selama distro hidup.
 - Pada kondisi charger/AC: mengatur layar mati setelah 5 menit, menonaktifkan sleep dan hibernate otomatis, serta mengatur aksi tutup lid menjadi *Do nothing*.
 - Tidak mengubah pengaturan daya ketika menggunakan baterai.
 
@@ -242,9 +242,9 @@ if (-not $task) {
 
 - Task tidak ditemukan: installer belum membuat task atau task dibuat pada akun Windows lain.
 - Trigger harus menunjukkan **At log on**.
-- Action harus menjalankan `wsl.exe` dengan argumen `-d Ubuntu-24.04 --exec /bin/sleep infinity`.
+- Action harus menjalankan `wscript.exe` secara tersembunyi (`//B //NoLogo`) dengan file `C:\ProgramData\WSL-Setup\KeepAlive.vbs`. File VBS menjalankan `wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity` tanpa membuka terminal.
 - `LastRunTime` harus menunjukkan waktu login/eksekusi terakhir, bukan `N/A`.
-- `LastTaskResult = 0` biasanya menunjukkan proses task selesai dengan kode sukses. Karena action KeepAlive memang dirancang berjalan terus, task yang masih berstatus `Running` adalah kondisi yang diharapkan; jangan menilai keberhasilan hanya dari LastTaskResult.
+- Task yang berstatus `Running` adalah kondisi yang diharapkan. Jika task berstatus `Ready`, periksa `LastTaskResult` dan pastikan file VBS tersedia. Jangan menilai keberhasilan hanya dari status task: pastikan `wsl --list --running` memuat Ubuntu-24.04.
 - Output `wsl --list --running` harus memuat `Ubuntu-24.04` dengan status `Running`.
 
 ### Uji auto-start secara nyata
@@ -1005,19 +1005,4 @@ Read-Host 'Setup selesai. Tekan Enter untuk menutup'
 
 ### Menjalankan file installer
 
-Buka Windows PowerShell, lalu jalankan:
-
-```powershell
-$File = Join-Path $env:USERPROFILE 'Downloads\Setup-WSL-Ubuntu24.ps1'
-
-if (-not (Test-Path -LiteralPath $File)) {
-    throw "File installer tidak ditemukan: $File"
-}
-
-Unblock-File -LiteralPath $File -ErrorAction SilentlyContinue
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $File
-```
-
-Jika file disimpan di folder lain, sesuaikan nilai `$File` dengan lokasi file tersebut.
-
-**Penting:** isi blok di atas adalah salinan installer `Setup-WSL-Ubuntu24.ps1` dari repository. Jika installer diperbarui, salin ulang isi blok ini agar tidak menjalankan versi lama.
+Gunakan file `Setup-WSL-Ubuntu24.ps1` dari repository. Hindari menyalin salinan script panjang ke README karena salinan dapat tertinggal dari versi installer terbaru. Cara instalasi cepat di bagian atas README selalu mengambil versi terbaru dari branch `main`.

@@ -10,7 +10,7 @@ Script dirancang agar dapat dijalankan ulang dengan aman. Script tidak menjalank
 2. Salin seluruh perintah berikut dan tekan Enter:
 
 ```powershell
-$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/fe87431a53e7d0576006deed2a5bec81ddcf982b/Setup-WSL-Ubuntu24.ps1"
+$url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/main/Setup-WSL-Ubuntu24.ps1"
 $file = "$env:TEMP\Setup-WSL-Ubuntu24.ps1"
 
 curl.exe -fL $url -o $file

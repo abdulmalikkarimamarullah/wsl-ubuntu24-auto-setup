@@ -444,15 +444,58 @@ File: [`Reset-LinuxPassword.ps1`](Reset-LinuxPassword.ps1)
 
 ### Cara menjalankan
 
-1. Simpan isi file di bawah dengan nama tepat `Reset-LinuxPassword.ps1`.
+**Metode 1 — jalankan script reset otomatis**
+
+1. Unduh file [Reset-LinuxPassword.ps1](./Reset-LinuxPassword.ps1) ke folder Downloads, atau gunakan bagian **Instalasi cepat reset password (PowerShell)** di atas agar file diunduh ke folder TEMP dan langsung dijalankan.
 2. Buka Windows PowerShell. Hak Administrator Windows biasanya tidak diperlukan.
-3. Jalankan:
+3. Jika menjalankan file dari Downloads, jalankan:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\Reset-LinuxPassword.ps1"
+$File = Join-Path $env:USERPROFILE 'Downloads\Reset-LinuxPassword.ps1'
+if (-not (Test-Path -LiteralPath $File)) {
+    throw "File reset password tidak ditemukan: $File"
+}
+Unblock-File -LiteralPath $File -ErrorAction SilentlyContinue
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $File
 ```
 
-Jika file disimpan di folder lain, sesuaikan path perintahnya. Script memilih distro `Ubuntu-24.04` jika tersedia, mendeteksi user UID 1000 sebagai pilihan awal, meminta password baru dua kali, lalu memverifikasi status password. Jika ada beberapa distro dan Ubuntu 24.04 tidak ditemukan, script meminta pilihan distro.
+4. Pilih distro `Ubuntu-24.04` jika diminta.
+5. Masukkan username Linux yang akan diubah. Tekan Enter untuk memakai username yang terdeteksi otomatis.
+6. Masukkan password baru dua kali. Karakter password tidak akan terlihat saat diketik.
+7. Lanjutkan hanya jika muncul pesan **Password berhasil diubah dan diverifikasi**.
+
+**Metode 2 — cara manual jika script menampilkan `chpasswd gagal`**
+
+Jika script berhenti dengan pesan seperti `chpasswd gagal (exit -1)`, jangan mengulang input password berkali-kali. Gunakan utilitas `passwd` langsung melalui WSL sebagai root. Metode ini tidak memakai `chpasswd`.
+
+1. Buka Windows PowerShell.
+2. Jalankan perintah berikut. Ganti `jasjus123` dengan username Linux yang benar:
+
+```powershell
+wsl.exe -d Ubuntu-24.04 -u root --exec /usr/bin/passwd jasjus123
+```
+
+3. Saat muncul prompt `New password`, ketik password baru lalu tekan Enter.
+4. Saat muncul prompt `Retype new password`, ketik ulang password yang sama lalu tekan Enter.
+5. Jika muncul `password updated successfully`, password berhasil diganti.
+6. Verifikasi status akun:
+
+```powershell
+wsl.exe -d Ubuntu-24.04 -u root --exec /usr/bin/passwd -S jasjus123
+```
+
+Status password yang aktif ditandai dengan huruf `P` pada kolom kedua. Contoh format keluaran: `jasjus123 P ...`.
+
+**Jika metode manual gagal**, jalankan pemeriksaan berikut dan simpan seluruh output untuk diagnosis:
+
+```powershell
+wsl.exe --list --verbose
+wsl.exe -d Ubuntu-24.04 -u root --exec /usr/bin/id
+wsl.exe -d Ubuntu-24.04 -u root --exec /usr/bin/id jasjus123
+wsl.exe -d Ubuntu-24.04 -u root --exec /usr/bin/ls -l /usr/bin/passwd
+```
+
+Pastikan nama distro dan username sesuai dengan hasil pemeriksaan. Jangan menjalankan `wsl --unregister`, menghapus distro, atau menginstal ulang Ubuntu untuk mengatasi kegagalan reset password.
 
 ### Isi file: `Reset-LinuxPassword.ps1`
 

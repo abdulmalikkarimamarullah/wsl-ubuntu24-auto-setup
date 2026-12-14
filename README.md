@@ -464,9 +464,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File $File
 6. Masukkan password baru dua kali. Karakter password tidak akan terlihat saat diketik.
 7. Lanjutkan hanya jika muncul pesan **Password berhasil diubah dan diverifikasi**.
 
-**Metode 2 — cara manual jika script menampilkan `chpasswd gagal`**
+**Metode 2 — cara manual jika script baru tetap gagal**
 
-Jika script berhenti dengan pesan seperti `chpasswd gagal (exit -1)`, jangan mengulang input password berkali-kali. Gunakan utilitas `passwd` langsung melalui WSL sebagai root. Metode ini tidak memakai `chpasswd`.
+Versi script terbaru sudah menggunakan `passwd` secara interaktif dan tidak lagi menjalankan `chpasswd`. Jika masih ada pesan `chpasswd gagal`, berarti yang dijalankan kemungkinan file script versi lama. Unduh ulang `Reset-LinuxPassword.ps1`. Jika versi terbaru tetap gagal, jangan mengulang input password berkali-kali; gunakan perintah manual berikut untuk melihat error secara langsung.
 
 1. Buka Windows PowerShell.
 2. Jalankan perintah berikut. Ganti `jasjus123` dengan username Linux yang benar:

@@ -442,27 +442,53 @@ Gunakan script terpisah ini jika password Linux untuk `sudo` terlupa, salah, ata
 
 File: [`Reset-LinuxPassword.ps1`](Reset-LinuxPassword.ps1)
 
-### Cara menjalankan
+### Cara menjalankan reset password otomatis
 
-**Metode 1 — jalankan script reset otomatis**
+**Gunakan metode ini. Tidak perlu mengunduh file secara manual ke Downloads.**
 
-1. Unduh file [Reset-LinuxPassword.ps1](./Reset-LinuxPassword.ps1) ke folder Downloads, atau gunakan bagian **Instalasi cepat reset password (PowerShell)** di atas agar file diunduh ke folder TEMP dan langsung dijalankan.
-2. Buka Windows PowerShell. Hak Administrator Windows biasanya tidak diperlukan.
-3. Jika menjalankan file dari Downloads, jalankan:
+1. Buka Windows PowerShell. Hak Administrator Windows biasanya tidak diperlukan.
+2. Salin dan jalankan seluruh blok berikut sekaligus:
 
 ```powershell
-$File = Join-Path $env:USERPROFILE 'Downloads\Reset-LinuxPassword.ps1'
-if (-not (Test-Path -LiteralPath $File)) {
-    throw "File reset password tidak ditemukan: $File"
+$ErrorActionPreference = 'Stop'
+$Url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/main/Reset-LinuxPassword.ps1"
+$File = Join-Path $env:TEMP 'Reset-LinuxPassword.ps1'
+
+try {
+    Write-Host "Mengunduh script reset password terbaru..." -ForegroundColor Cyan
+    curl.exe -fL --retry 2 --retry-delay 2 $Url -o $File
+
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $File)) {
+        throw "Download script gagal. Periksa koneksi internet dan URL."
+    }
+
+    $Content = Get-Content -LiteralPath $File -Raw
+    if ($Content -notmatch 'WSL Linux Password Reset') {
+        Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
+        throw "File yang diunduh bukan script reset password yang diharapkan."
+    }
+
+    Unblock-File -LiteralPath $File -ErrorAction SilentlyContinue
+    Write-Host "Download berhasil. Menjalankan reset password..." -ForegroundColor Green
+
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $File
+    if ($LASTEXITCODE -ne 0) {
+        throw "Script reset password gagal dengan exit code $LASTEXITCODE."
+    }
 }
-Unblock-File -LiteralPath $File -ErrorAction SilentlyContinue
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $File
+catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    exit 1
+}
 ```
 
+3. Tunggu hingga proses unduh selesai dan menu reset password muncul.
 4. Pilih distro `Ubuntu-24.04` jika diminta.
 5. Masukkan username Linux yang akan diubah. Tekan Enter untuk memakai username yang terdeteksi otomatis.
-6. Masukkan password baru dua kali. Karakter password tidak akan terlihat saat diketik.
-7. Lanjutkan hanya jika muncul pesan **Password berhasil diubah dan diverifikasi**.
+6. Ketika prompt Linux `New password` muncul, masukkan password baru lalu ulangi saat diminta. Karakter password tidak akan terlihat saat diketik.
+7. Pastikan muncul pesan **Password berhasil diubah dan diverifikasi**.
+
+**Penting:** launcher otomatis menyimpan file di folder TEMP Windows, bukan Downloads. Jangan menjalankan perintah yang menunjuk ke `$env:USERPROFILE\Downloads\Reset-LinuxPassword.ps1` kecuali Bos memang mengunduh file ke folder tersebut.
 
 **Metode 2 — cara manual jika script baru tetap gagal**
 
@@ -620,7 +646,7 @@ Catatan:
 - Script hanya mengganti password user Linux yang sudah ada.
 - Script tidak membuat ulang user, mengubah default user, menghapus distro, atau menghapus data.
 - Password lama tidak diperlukan karena perubahan dilakukan melalui root WSL.
-- Untuk alasan keamanan, password yang mengandung titik dua (`:`) atau karakter baris baru tidak didukung oleh input `chpasswd`.
+- Password diubah melalui perintah Linux `passwd` secara interaktif sebagai root WSL. Script tidak mengirim password melalui `chpasswd` atau menyimpannya ke file.
 - Jika script gagal, kirim seluruh pesan error berwarna merah untuk diagnosis.
 
 ---

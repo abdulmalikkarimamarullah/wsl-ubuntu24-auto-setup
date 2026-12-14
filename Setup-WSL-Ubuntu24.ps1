@@ -98,7 +98,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v7 / skip repeat WSL update / detect pending upgrade / safe resume' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v8 / hidden background KeepAlive / skip repeat WSL update / safe resume' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
@@ -312,13 +312,32 @@ try {
         } else { Write-Host "$service tidak ditemukan; dilewati." -ForegroundColor DarkGray }
     }
 
-    Write-Step 'Membuat Scheduled Task At log on'
+    Write-Step 'Membuat KeepAlive tersembunyi dan Scheduled Task At log on'
     $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $action = New-ScheduledTaskAction -Execute $WslExe -Argument "-d $Distro --exec /bin/sleep infinity"
+    $keepAliveDirectory = Join-Path $env:ProgramData 'WSL-Setup'
+    $keepAliveVbs = Join-Path $keepAliveDirectory 'KeepAlive.vbs'
+    $wscriptExe = Join-Path $env:WINDIR 'System32\wscript.exe'
+
+    New-Item -ItemType Directory -Path $keepAliveDirectory -Force | Out-Null
+
+    # WScript berjalan tanpa console dan menunggu proses WSL selama distro hidup.
+    # WSL berjalan sebagai proses terpisah sehingga terminal installer dapat ditutup.
+    $keepAliveVbsContent = @'
+Option Explicit
+Dim shell, wslExe, command, exitCode
+Set shell = CreateObject("WScript.Shell")
+wslExe = shell.ExpandEnvironmentStrings("%WINDIR%") & "\System32\wsl.exe"
+command = Chr(34) & wslExe & Chr(34) & " -d Ubuntu-24.04 --exec /bin/sleep infinity"
+exitCode = shell.Run(command, 0, True)
+WScript.Quit exitCode
+'@
+    Set-Content -LiteralPath $keepAliveVbs -Value $keepAliveVbsContent -Encoding ASCII -Force
+
+    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument "//B //NoLogo `"$keepAliveVbs`""
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
     $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Keeps Ubuntu 24.04 WSL running after Windows user logon.' -Force | Out-Null
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Keeps Ubuntu 24.04 WSL running invisibly after Windows user logon.' -Force | Out-Null
 
     Write-Step 'Restart WSL dan verifikasi'
     & $WslExe --shutdown

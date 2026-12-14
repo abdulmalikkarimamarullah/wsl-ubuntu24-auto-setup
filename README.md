@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $content = Get-Content -Raw $file
 
-if ($content -notmatch "v5 / WinGet-first fallback") {
+if ($content -notmatch "v6 / WinGet-first fallback / Linux password reset") {
     throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
 }
 
@@ -512,7 +512,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v5 / WinGet-first fallback / HTTP 403 non-fatal' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v6 / WinGet-first fallback / Linux password reset / HTTP 403 non-fatal' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
@@ -618,25 +618,67 @@ try {
 
     Write-Step 'Konfigurasi akun Linux'
     $null = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/bin/bash', '-lc', 'id -u')
+
     $existingUid1000 = (& $WslExe -d $Distro -u root --exec /bin/bash -lc "getent passwd 1000 | cut -d: -f1" 2>$null | Out-String).Trim()
     if (-not $existingUid1000) {
         do {
             $LinuxUser = Read-Host 'Username Linux (huruf kecil, angka, _ atau -)'
-            if ($LinuxUser -notmatch '^[a-z_][a-z0-9_-]*[$]?$') { Write-Host 'Username tidak valid.' -ForegroundColor Yellow; $LinuxUser = $null }
+            if ($LinuxUser -notmatch '^[a-z_][a-z0-9_-]*[$]?$') {
+                Write-Host 'Username tidak valid.' -ForegroundColor Yellow
+                $LinuxUser = $null
+            }
         } until ($LinuxUser)
-        $securePassword = Read-Host "Password untuk '$LinuxUser'" -AsSecureString
-        $securePassword2 = Read-Host 'Ulangi password' -AsSecureString
-        $password = ConvertTo-PlainText $securePassword
-        $password2 = ConvertTo-PlainText $securePassword2
-        if ($password -ne $password2) { throw 'Password tidak sama. Jalankan ulang script.' }
-        if ([string]::IsNullOrWhiteSpace($password) -or $password.Contains(':') -or $password.Contains("`n") -or $password.Contains("`r")) { throw 'Password kosong atau mengandung karakter yang tidak didukung.' }
+
+        $userExists = & $WslExe -d $Distro -u root --exec /usr/bin/id -u $LinuxUser 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            throw "Username '$LinuxUser' sudah digunakan, tetapi bukan akun UID 1000. Periksa akun Ubuntu sebelum melanjutkan."
+        }
+
         $null = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/usr/sbin/useradd', '-m', '-s', '/bin/bash', '-G', 'sudo', $LinuxUser)
-        Set-LinuxPasswordFromStdin -UserName $LinuxUser -Password $password
-        $password = $null; $password2 = $null
+        Write-Host "Akun '$LinuxUser' berhasil dibuat." -ForegroundColor Green
     } else {
         $LinuxUser = $existingUid1000
-        Write-Host "User '$LinuxUser' sudah ada; password tidak diubah." -ForegroundColor Green
+        Write-Host "Akun Linux yang ditemukan: '$LinuxUser' (UID 1000)." -ForegroundColor Green
+        Write-Host 'Password akun ini akan disetel sesuai password yang dimasukkan sekarang.' -ForegroundColor Yellow
     }
+
+    $passwordSet = $false
+    for ($attempt = 1; $attempt -le 3 -and -not $passwordSet; $attempt++) {
+        $securePassword = Read-Host "Masukkan password Linux untuk '$LinuxUser'" -AsSecureString
+        $securePassword2 = Read-Host 'Ulangi password Linux' -AsSecureString
+        $password = ConvertTo-PlainText $securePassword
+        $password2 = ConvertTo-PlainText $securePassword2
+
+        if ($password -ne $password2) {
+            $password = $null
+            $password2 = $null
+            Write-Host 'Password tidak sama. Silakan ulangi.' -ForegroundColor Yellow
+            continue
+        }
+        if ([string]::IsNullOrWhiteSpace($password) -or $password.Contains(':') -or $password.Contains("`n") -or $password.Contains("`r")) {
+            $password = $null
+            $password2 = $null
+            throw 'Password kosong atau mengandung karakter yang tidak didukung (titik dua atau baris baru).'
+        }
+
+        try {
+            Set-LinuxPasswordFromStdin -UserName $LinuxUser -Password $password
+            $check = & $WslExe -d $Distro -u root --exec /bin/bash -lc "id -u '$LinuxUser' >/dev/null 2>&1 && passwd -S '$LinuxUser' | cut -d' ' -f2" 2>&1
+            if ($LASTEXITCODE -ne 0 -or (($check -join '').Trim() -notmatch '^P$')) {
+                throw "Pemeriksaan status password gagal: $($check -join ' ')"
+            }
+            $passwordSet = $true
+            Write-Host "Password untuk '$LinuxUser' berhasil disetel dan diverifikasi." -ForegroundColor Green
+        } catch {
+            if ($attempt -ge 3) { throw }
+            Write-Host "Gagal menyetel/memverifikasi password: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host 'Silakan coba masukkan password kembali.' -ForegroundColor Yellow
+        } finally {
+            $password = $null
+            $password2 = $null
+        }
+    }
+    if (-not $passwordSet) { throw 'Password Linux belum berhasil disetel.' }
 
     Write-Step 'Mengaktifkan systemd dan default user'
     $currentWslConf = (& $WslExe -d $Distro -u root --exec /bin/bash -lc 'cat /etc/wsl.conf 2>/dev/null' 2>$null | Out-String)

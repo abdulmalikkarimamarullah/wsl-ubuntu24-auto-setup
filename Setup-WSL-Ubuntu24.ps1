@@ -98,7 +98,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v8 / hidden background KeepAlive / skip repeat WSL update / safe resume' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v9 / detached hidden KeepAlive launcher / skip repeat WSL update / safe resume' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")

@@ -320,16 +320,13 @@ try {
 
     New-Item -ItemType Directory -Path $keepAliveDirectory -Force | Out-Null
 
-    # WScript berjalan tanpa console dan menunggu proses WSL selama distro hidup.
-    # WSL berjalan sebagai proses terpisah sehingga terminal installer dapat ditutup.
+    # WScript hanya menjadi launcher tersembunyi. Ia memulai WSL tanpa menunggu,
+    # sehingga Scheduled Task boleh kembali ke Ready sementara distro tetap berjalan.
     $keepAliveVbsContent = @'
 Option Explicit
-Dim shell, wslExe, command, exitCode
+Dim shell
 Set shell = CreateObject("WScript.Shell")
-wslExe = shell.ExpandEnvironmentStrings("%WINDIR%") & "\System32\wsl.exe"
-command = Chr(34) & wslExe & Chr(34) & " -d Ubuntu-24.04 --exec /bin/sleep infinity"
-exitCode = shell.Run(command, 0, True)
-WScript.Quit exitCode
+shell.Run "wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity", 0, False
 '@
     Set-Content -LiteralPath $keepAliveVbs -Value $keepAliveVbsContent -Encoding ASCII -Force
 
@@ -337,7 +334,7 @@ WScript.Quit exitCode
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
     $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Keeps Ubuntu 24.04 WSL running invisibly after Windows user logon.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Ubuntu 24.04 WSL invisibly after Windows user logon.' -Force | Out-Null
 
     Write-Step 'Restart WSL dan verifikasi'
     & $WslExe --shutdown

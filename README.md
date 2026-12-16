@@ -46,7 +46,7 @@ Perintah tersebut mengambil script dari commit tertentu, bukan dari file lokal a
 - Mengaktifkan `systemd` dan menetapkan default user pada Ubuntu.
 - Mengatur konfigurasi idle WSL agar instance/VM tidak dihentikan otomatis karena idle.
 - Mengaktifkan service `ssh`, `cron`, `tailscaled`, dan `onvif-agent` hanya jika unit service tersebut memang tersedia di Ubuntu.
-- Membuat `C:\ProgramData\WSL-Setup\KeepAlive.vbs` dan Scheduled Task **Ubuntu-24.04 KeepAlive** dengan trigger **At log on**. Task memakai `wscript.exe` tanpa jendela console untuk menjalankan WSL di background; proses WScript menunggu proses Ubuntu selama distro hidup.
+- Membuat `C:\ProgramData\WSL-Setup\KeepAlive.vbs` dan Scheduled Task **Ubuntu-24.04 KeepAlive** dengan trigger **At log on**. Task memakai `wscript.exe` tanpa jendela console. WScript memulai `wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity` secara detached (`wait=False`), lalu launcher boleh selesai sementara proses WSL tetap berjalan.
 - Pada kondisi charger/AC: mengatur layar mati setelah 5 menit, menonaktifkan sleep dan hibernate otomatis, serta mengatur aksi tutup lid menjadi *Do nothing*.
 - Tidak mengubah pengaturan daya ketika menggunakan baterai.
 
@@ -244,8 +244,8 @@ if (-not $task) {
 - Trigger harus menunjukkan **At log on**.
 - Action harus menjalankan `wscript.exe` secara tersembunyi (`//B //NoLogo`) dengan file `C:\ProgramData\WSL-Setup\KeepAlive.vbs`. File VBS menjalankan `wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity` tanpa membuka terminal.
 - `LastRunTime` harus menunjukkan waktu login/eksekusi terakhir, bukan `N/A`.
-- Task yang berstatus `Running` adalah kondisi yang diharapkan. Jika task berstatus `Ready`, periksa `LastTaskResult` dan pastikan file VBS tersedia. Jangan menilai keberhasilan hanya dari status task: pastikan `wsl --list --running` memuat Ubuntu-24.04.
-- Output `wsl --list --running` harus memuat `Ubuntu-24.04` dengan status `Running`.
+- Task biasanya berstatus `Ready` setelah launcher WScript selesai. Ini normal karena VBS memakai `shell.Run(..., 0, False)`.
+- Output `wsl --list --running` harus memuat `Ubuntu-24.04` dengan status `Running`. Itulah verifikasi bahwa KeepAlive benar-benar berhasil.
 
 ### Uji auto-start secara nyata
 

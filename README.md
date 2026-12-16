@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $content = Get-Content -Raw $file
 
-if ($content -notmatch "v8 / hidden background KeepAlive / skip repeat WSL update") {
+if ($content -notmatch "v9 / detached hidden KeepAlive launcher / skip repeat WSL update") {
     throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
 }
 

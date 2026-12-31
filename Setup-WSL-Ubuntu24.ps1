@@ -98,7 +98,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v12 / KeepAlive task creation fallback / task registration diagnostics' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v13 / KeepAlive launcher validation / independent task query / persistent diagnostics' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
@@ -323,24 +323,29 @@ try {
     }
 
     Write-Step 'Membuat KeepAlive tersembunyi dan Scheduled Task At log on'
-    # Ambil akun sesi desktop interaktif, bukan identitas elevated yang mungkin
-    # berubah jika UAC dijalankan dengan kredensial administrator lain.
-    $userId = (Get-CimInstance -ClassName Win32_ComputerSystem).UserName
-    if ([string]::IsNullOrWhiteSpace($userId)) {
-        $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-        Write-Host "Sesi interaktif tidak terdeteksi; memakai identitas proses: $userId" -ForegroundColor Yellow
-    } else {
-        Write-Host "KeepAlive akan dijalankan untuk sesi Windows: $userId" -ForegroundColor Green
-    }
-
     $keepAliveDirectory = Join-Path $env:ProgramData 'WSL-Setup'
     $keepAliveVbs = Join-Path $keepAliveDirectory 'KeepAlive.vbs'
+    $keepAliveLog = Join-Path $keepAliveDirectory 'KeepAlive-setup.log'
     $wscriptExe = Join-Path $env:WINDIR 'System32\wscript.exe'
+    $schtasksExe = Join-Path $env:WINDIR 'System32\schtasks.exe'
 
-    New-Item -ItemType Directory -Path $keepAliveDirectory -Force | Out-Null
+    # Simpan diagnostik agar kegagalan pembuatan launcher/task tidak hilang
+    # ketika installer menutup atau ketika dijalankan ulang.
+    New-Item -ItemType Directory -Path $keepAliveDirectory -Force -ErrorAction Stop | Out-Null
+    "[$(Get-Date -Format s)] Starting KeepAlive setup." | Set-Content -LiteralPath $keepAliveLog -Encoding UTF8
 
-    # WScript menjadi launcher tersembunyi dan memulai proses WSL secara detached.
-    # Gunakan path absolut agar tidak bergantung pada PATH milik Task Scheduler.
+    $userId = (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).UserName
+    if ([string]::IsNullOrWhiteSpace($userId)) {
+        $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        "Interactive user not detected; fallback identity: $userId" | Add-Content -LiteralPath $keepAliveLog
+    } else {
+        "Interactive user: $userId" | Add-Content -LiteralPath $keepAliveLog
+    }
+
+    if (-not (Test-Path -LiteralPath $wscriptExe -PathType Leaf)) {
+        throw "Windows Script Host tidak ditemukan: $wscriptExe"
+    }
+
     $keepAliveVbsContent = @'
 Option Explicit
 Dim shell, wslPath, command
@@ -350,10 +355,24 @@ command = """" & wslPath & """ -d Ubuntu-24.04 --exec /bin/sleep infinity"
 shell.Run command, 0, False
 Set shell = Nothing
 '@
-    Set-Content -LiteralPath $keepAliveVbs -Value $keepAliveVbsContent -Encoding ASCII -Force
 
-    # Buat task melalui ScheduledTasks module terlebih dahulu. Jika modul/API
-    # gagal pada Windows tertentu, gunakan schtasks.exe sebagai fallback.
+    try {
+        Set-Content -LiteralPath $keepAliveVbs -Value $keepAliveVbsContent -Encoding ASCII -Force -ErrorAction Stop
+        if (-not (Test-Path -LiteralPath $keepAliveVbs -PathType Leaf)) {
+            throw "File tidak ditemukan setelah Set-Content: $keepAliveVbs"
+        }
+        $vbsContentCheck = Get-Content -LiteralPath $keepAliveVbs -Raw -ErrorAction Stop
+        if ($vbsContentCheck -notmatch 'sleep infinity') {
+            throw 'Isi KeepAlive.vbs tidak sesuai; perintah sleep infinity tidak ditemukan.'
+        }
+        "Launcher created and verified: $keepAliveVbs" | Add-Content -LiteralPath $keepAliveLog
+        Write-Host "Launcher dibuat: $keepAliveVbs" -ForegroundColor Green
+    } catch {
+        "Launcher creation failed: $($_.Exception.Message)" | Add-Content -LiteralPath $keepAliveLog
+        throw
+    }
+
+    # Register-ScheduledTask adalah metode utama. schtasks.exe menjadi fallback.
     $taskCreated = $false
     $taskCreateErrors = [System.Collections.Generic.List[string]]::new()
     try {
@@ -363,35 +382,67 @@ Set shell = Nothing
         $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Ubuntu 24.04 WSL invisibly after Windows user logon.' -Force -ErrorAction Stop | Out-Null
         $taskCreated = $true
+        "Register-ScheduledTask succeeded." | Add-Content -LiteralPath $keepAliveLog
     } catch {
-        $taskCreateErrors.Add("Register-ScheduledTask: $($_.Exception.Message)")
-        Write-Host 'Pembuatan task melalui ScheduledTasks gagal; mencoba schtasks.exe...' -ForegroundColor Yellow
+        $message = "Register-ScheduledTask failed: $($_.Exception.Message)"
+        $taskCreateErrors.Add($message)
+        $message | Add-Content -LiteralPath $keepAliveLog
+        Write-Host 'Register-ScheduledTask gagal; mencoba schtasks.exe...' -ForegroundColor Yellow
     }
 
     if (-not $taskCreated) {
-        $taskRun = "`"$wscriptExe`" //B //NoLogo `"$keepAliveVbs`""
-        $taskOutput = & (Join-Path $env:WINDIR 'System32\schtasks.exe') /Create /F /SC ONLOGON /TN $TaskName /TR $taskRun /RU $userId /IT /RL LIMITED 2>&1
-        $taskExit = $LASTEXITCODE
-        if ($taskExit -eq 0) {
-            $taskCreated = $true
-            Write-Host 'Scheduled Task berhasil dibuat melalui schtasks.exe.' -ForegroundColor Green
-        } else {
-            $taskCreateErrors.Add("schtasks.exe (exit $taskExit): $($taskOutput -join ' ')")
+        try {
+            # /IT memakai token interaktif user yang sedang login; tidak meminta
+            # password task service dan tidak menjalankan WSL di session 0.
+            $taskRun = "`"$wscriptExe`" //B //NoLogo `"$keepAliveVbs`""
+            $taskOutput = & $schtasksExe /Create /F /SC ONLOGON /TN $TaskName /TR $taskRun /RU $userId /IT /RL LIMITED 2>&1
+            $taskExit = $LASTEXITCODE
+            $taskOutputText = ($taskOutput | Out-String).Trim()
+            "schtasks.exe exit=$taskExit output=$taskOutputText" | Add-Content -LiteralPath $keepAliveLog
+            if ($taskExit -eq 0) {
+                $taskCreated = $true
+                Write-Host 'Scheduled Task berhasil dibuat melalui schtasks.exe.' -ForegroundColor Green
+            } else {
+                $taskCreateErrors.Add("schtasks.exe exit $taskExit: $taskOutputText")
+            }
+        } catch {
+            $message = "schtasks.exe exception: $($_.Exception.Message)"
+            $taskCreateErrors.Add($message)
+            $message | Add-Content -LiteralPath $keepAliveLog
         }
     }
 
-    if (-not $taskCreated) {
-        throw "Gagal membuat Scheduled Task '$TaskName'. Detail: $($taskCreateErrors -join ' | ')"
+    # Verifikasi independen melalui schtasks.exe; jangan hanya percaya pada
+    # exit code metode pembuatan atau keberadaan objek PowerShell.
+    $queryOutput = & $schtasksExe /Query /TN $TaskName /FO LIST 2>&1
+    $queryExit = $LASTEXITCODE
+    $queryText = ($queryOutput | Out-String).Trim()
+    "Task query exit=$queryExit output=$queryText" | Add-Content -LiteralPath $keepAliveLog
+
+    if ($queryExit -ne 0) {
+        throw "Scheduled Task '$TaskName' tidak ditemukan setelah proses pembuatan. Detail: $($taskCreateErrors -join ' | '). Log: $keepAliveLog"
+    }
+    if (-not (Test-Path -LiteralPath $keepAliveVbs -PathType Leaf)) {
+        throw "Task ditemukan tetapi launcher tidak ada: $keepAliveVbs. Log: $keepAliveLog"
     }
 
-    $registeredTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
-    if (-not (Test-Path -LiteralPath $keepAliveVbs)) {
-        throw "KeepAlive launcher tidak ditemukan setelah dibuat: $keepAliveVbs"
+    try {
+        $registeredTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        if ($registeredTask.Actions.Execute -ne $wscriptExe -or $registeredTask.Actions.Arguments -notmatch [regex]::Escape($keepAliveVbs)) {
+            throw 'Action Scheduled Task tidak mengarah ke launcher KeepAlive.vbs.'
+        }
+        "Task verified with ScheduledTasks module." | Add-Content -LiteralPath $keepAliveLog
+    } catch {
+        # schtasks /Query tetap menjadi verifikasi utama bila modul ScheduledTasks
+        # tidak dapat membaca task pada build Windows yang digunakan.
+        "PowerShell task detail unavailable or action check failed: $($_.Exception.Message)" | Add-Content -LiteralPath $keepAliveLog
+        if ($queryText -notmatch [regex]::Escape($keepAliveVbs)) {
+            throw "Task terdaftar tetapi action tidak dapat diverifikasi. Log: $keepAliveLog"
+        }
     }
-    if ($registeredTask.Actions.Execute -ne $wscriptExe -or $registeredTask.Actions.Arguments -notmatch [regex]::Escape($keepAliveVbs)) {
-        throw 'Scheduled Task terdaftar, tetapi action tidak sesuai dengan launcher KeepAlive.'
-    }
-    Write-Host "Scheduled Task berhasil didaftarkan untuk $userId." -ForegroundColor Green
+
+    Write-Host "Scheduled Task '$TaskName' berhasil diverifikasi untuk $userId." -ForegroundColor Green
+    Write-Host "Log diagnostik: $keepAliveLog" -ForegroundColor DarkGray
 
     Write-Step 'Restart WSL dan verifikasi'
     & $WslExe --shutdown

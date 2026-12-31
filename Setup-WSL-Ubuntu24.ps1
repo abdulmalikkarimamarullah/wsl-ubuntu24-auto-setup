@@ -98,7 +98,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v9 / detached hidden KeepAlive launcher / skip repeat WSL update / safe resume' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v10 / absolute WSL launcher / interactive session account / KeepAlive verification' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
@@ -313,20 +313,32 @@ try {
     }
 
     Write-Step 'Membuat KeepAlive tersembunyi dan Scheduled Task At log on'
-    $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    # Ambil akun sesi desktop interaktif, bukan identitas elevated yang mungkin
+    # berubah jika UAC dijalankan dengan kredensial administrator lain.
+    $userId = (Get-CimInstance -ClassName Win32_ComputerSystem).UserName
+    if ([string]::IsNullOrWhiteSpace($userId)) {
+        $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        Write-Host "Sesi interaktif tidak terdeteksi; memakai identitas proses: $userId" -ForegroundColor Yellow
+    } else {
+        Write-Host "KeepAlive akan dijalankan untuk sesi Windows: $userId" -ForegroundColor Green
+    }
+
     $keepAliveDirectory = Join-Path $env:ProgramData 'WSL-Setup'
     $keepAliveVbs = Join-Path $keepAliveDirectory 'KeepAlive.vbs'
     $wscriptExe = Join-Path $env:WINDIR 'System32\wscript.exe'
 
     New-Item -ItemType Directory -Path $keepAliveDirectory -Force | Out-Null
 
-    # WScript hanya menjadi launcher tersembunyi. Ia memulai WSL tanpa menunggu,
-    # sehingga Scheduled Task boleh kembali ke Ready sementara distro tetap berjalan.
+    # WScript menjadi launcher tersembunyi dan memulai proses WSL secara detached.
+    # Gunakan path absolut agar tidak bergantung pada PATH milik Task Scheduler.
     $keepAliveVbsContent = @'
 Option Explicit
-Dim shell
+Dim shell, wslPath, command
 Set shell = CreateObject("WScript.Shell")
-shell.Run "wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity", 0, False
+wslPath = shell.ExpandEnvironmentStrings("%WINDIR%") & "\System32\wsl.exe"
+command = """" & wslPath & """ -d Ubuntu-24.04 --exec /bin/sleep infinity"
+shell.Run command, 0, False
+Set shell = Nothing
 '@
     Set-Content -LiteralPath $keepAliveVbs -Value $keepAliveVbsContent -Encoding ASCII -Force
 
@@ -336,12 +348,33 @@ shell.Run "wsl.exe -d Ubuntu-24.04 --exec /bin/sleep infinity", 0, False
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Ubuntu 24.04 WSL invisibly after Windows user logon.' -Force | Out-Null
 
+    $registeredTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+    if (-not (Test-Path -LiteralPath $keepAliveVbs)) {
+        throw "KeepAlive launcher tidak ditemukan setelah dibuat: $keepAliveVbs"
+    }
+    if ($registeredTask.Actions.Execute -ne $wscriptExe -or $registeredTask.Actions.Arguments -notmatch [regex]::Escape($keepAliveVbs)) {
+        throw 'Scheduled Task terdaftar, tetapi action tidak sesuai dengan launcher KeepAlive.'
+    }
+    Write-Host "Scheduled Task berhasil didaftarkan untuk $userId." -ForegroundColor Green
+
     Write-Step 'Restart WSL dan verifikasi'
     & $WslExe --shutdown
     Start-ScheduledTask -TaskName $TaskName
-    Start-Sleep -Seconds 4
+    $ubuntuRunning = $false
+    for ($attempt = 1; $attempt -le 15; $attempt++) {
+        Start-Sleep -Seconds 1
+        $runningOutput = & $WslExe --list --running 2>&1
+        $runningText = (($runningOutput -join "`n") -replace "`0", "")
+        if ($runningText -match [regex]::Escape($Distro)) {
+            $ubuntuRunning = $true
+            break
+        }
+    }
     & $WslExe --list --verbose
     Get-ScheduledTask -TaskName $TaskName | Select-Object TaskName, State | Format-Table -AutoSize
+    if (-not $ubuntuRunning) {
+        throw "Scheduled Task terdaftar, tetapi Ubuntu belum terdeteksi Running setelah 15 detik. Periksa Task Scheduler Operational log dan launcher: $keepAliveVbs"
+    }
     Write-Host "`nSelesai. Ubuntu otomatis dijalankan saat user Windows login." -ForegroundColor Green
     Write-Host 'AC: layar mati 5 menit; sleep/hibernate otomatis off; tutup lid = do nothing. Baterai tidak diubah.'
 }

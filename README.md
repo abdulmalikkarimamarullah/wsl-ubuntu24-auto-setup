@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $content = Get-Content -Raw $file
 
-if ($content -notmatch "v12 / KeepAlive task creation fallback / task registration diagnostics") {
+if ($content -notmatch "v13 / KeepAlive launcher validation / independent task query / persistent diagnostics") {
     throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
 }
 
@@ -248,7 +248,8 @@ if (-not $task) {
 - Action task menjalankan `wscript.exe` dengan launcher tersembunyi di `C:\\ProgramData\\WSL-Setup\\KeepAlive.vbs`. Launcher memanggil `C:\\Windows\\System32\\wsl.exe` melalui path absolut, sehingga tidak bergantung pada PATH Task Scheduler.
 - Installer menentukan akun sesi desktop interaktif melalui `Win32_ComputerSystem.UserName`; ini menghindari task terdaftar atas akun elevated yang berbeda ketika UAC memakai kredensial administrator lain.
 - Setelah registrasi, installer memverifikasi file launcher dan action task, lalu menunggu hingga 15 detik untuk memastikan `Ubuntu-24.04` benar-benar muncul pada `wsl --list --running`.
-- Pembuatan Scheduled Task mencoba `Register-ScheduledTask` terlebih dahulu, lalu fallback ke `schtasks.exe` jika API PowerShell gagal. Jika keduanya gagal, installer menampilkan detail error dari kedua metode agar penyebabnya dapat didiagnosis. Ini normal karena VBS memakai `shell.Run(..., 0, False)`.
+- Pembuatan Scheduled Task mencoba `Register-ScheduledTask` terlebih dahulu, lalu fallback ke `schtasks.exe` jika API PowerShell gagal. Jika keduanya gagal, installer menampilkan detail error dari kedua metode agar penyebabnya dapat didiagnosis.
+- v13 memvalidasi pembuatan `KeepAlive.vbs`, memeriksa task secara independen dengan `schtasks.exe /Query`, dan menyimpan diagnostik ke `%ProgramData%\\WSL-Setup\\KeepAlive-setup.log`. Jika task tidak ditemukan, installer menampilkan lokasi log. Ini normal karena VBS memakai `shell.Run(..., 0, False)`.
 - Output `wsl --list --running` harus memuat `Ubuntu-24.04` dengan status `Running`. Itulah verifikasi bahwa KeepAlive benar-benar berhasil.
 
 ### Uji auto-start secara nyata

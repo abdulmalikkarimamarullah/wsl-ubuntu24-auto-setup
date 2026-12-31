@@ -314,35 +314,76 @@ wsl.exe --list --running
 
 ### Jika task KeepAlive tidak ditemukan
 
-Bagian ini **hanya perlu dilakukan jika** pemeriksaan berikut menyatakan task tidak ditemukan:
+Bagian ini digunakan jika perintah berikut tidak menampilkan task:
 
 ```powershell
 Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" -ErrorAction SilentlyContinue
 ```
 
-Jika perintah tidak menampilkan task, tetapi `wsl --list --verbose` menunjukkan `Ubuntu-24.04` sudah terdaftar, daftarkan task secara manual dengan langkah berikut.
+**Jangan langsung membuat task manual atau mengubah BIOS.** Pada installer v13, pembuatan launcher dan task sudah memiliki validasi serta log diagnostik. Lakukan pemulihan melalui installer agar konfigurasi task, akun Windows, dan launcher tetap konsisten.
 
-1. Login ke Windows menggunakan akun yang akan menjalankan Ubuntu.
-2. Pastikan Ubuntu 24.04 dapat dijalankan:
-
-   ```powershell
-   wsl.exe -d Ubuntu-24.04 --exec /bin/true
-   ```
-
-3. Buka **Windows PowerShell** menggunakan akun Windows tersebut. Tidak perlu membuat task dari akun Windows yang berbeda.
-4. Untuk memperbarui task ke mode tersembunyi, jalankan installer terbaru dari repository. Installer akan membuat ulang task dan file VBS dengan konfigurasi background.
+1. Buka **PowerShell sebagai Administrator** pada akun Windows yang biasa digunakan untuk menjalankan Ubuntu.
+2. Unduh installer terbaru dan pastikan marker v13 terdeteksi:
 
    ```powershell
+   $ErrorActionPreference = 'Stop'
    $url = "https://raw.githubusercontent.com/abdulmalikkarimamarullah/wsl-ubuntu24-auto-setup/main/Setup-WSL-Ubuntu24.ps1"
    $file = Join-Path $env:TEMP "Setup-WSL-Ubuntu24.ps1"
-   curl.exe -fL $url -o $file
-   if ($LASTEXITCODE -ne 0) { throw "Download installer gagal." }
+
+   curl.exe -fL --retry 2 --retry-delay 2 $url -o $file
+   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) {
+       throw "Download installer gagal."
+   }
+
+   $content = Get-Content -LiteralPath $file -Raw
+   if ($content -notmatch "v13 / KeepAlive launcher validation / independent task query / persistent diagnostics") {
+       throw "Marker v13 tidak ditemukan. Installer dibatalkan."
+   }
+
    Unblock-File -LiteralPath $file -ErrorAction SilentlyContinue
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file
    ```
 
-5. Setelah installer selesai, verifikasi task dan distro dengan perintah pada bagian **Cek WSL aktif atau tidak**.
+3. Jika installer gagal pada tahap KeepAlive, **jangan mengulanginya berkali-kali**. Baca log diagnostik yang dibuat installer:
 
+   ```powershell
+   $log = Join-Path $env:ProgramData "WSL-Setup\KeepAlive-setup.log"
+   if (Test-Path -LiteralPath $log) {
+       Get-Content -LiteralPath $log -Tail 100
+   } else {
+       Write-Host "Log belum dibuat: $log" -ForegroundColor Yellow
+   }
+   ```
+
+4. Periksa apakah launcher dan task sudah terbentuk:
+
+   ```powershell
+   Test-Path "$env:ProgramData\WSL-Setup\KeepAlive.vbs"
+   schtasks.exe /Query /TN "Ubuntu-24.04 KeepAlive" /FO LIST /V
+   Get-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive" -ErrorAction SilentlyContinue |
+       Select-Object TaskName, TaskPath, State
+   ```
+
+5. Jika task terdaftar, jalankan dan verifikasi:
+
+   ```powershell
+   Start-ScheduledTask -TaskName "Ubuntu-24.04 KeepAlive"
+   Start-Sleep -Seconds 3
+   wsl.exe --list --running
+   ```
+
+**Cara membaca hasil:**
+
+- VBS tidak ada: kegagalan terjadi pada pembuatan folder atau file launcher. Periksa pesan dan log installer.
+- VBS ada, task tidak ada: kegagalan terjadi pada registrasi Scheduled Task. Periksa output Register-ScheduledTask dan schtasks.exe di log.
+- Task ada, tetapi action tidak mengarah ke KeepAlive.vbs: konfigurasi task tidak sesuai; jalankan installer v13 kembali setelah membaca log.
+- Task ada dan action benar, tetapi Ubuntu tidak Running: periksa riwayat Task Scheduler dan jalankan VBS secara terkontrol untuk mengisolasi masalah WSL.
+
+Log utama:
+
+```text
+C:\ProgramData\WSL-Setup\KeepAlive-setup.log
+```
 ### Jika task tidak berjalan
 
 Periksa log Task Scheduler:

@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $content = Get-Content -Raw $file
 
-if ($content -notmatch "v10 / absolute WSL launcher / interactive session account / KeepAlive verification") {
+if ($content -notmatch "v11 / nonfatal optional service activation / native stderr handling") {
     throw "Script yang terunduh bukan revisi yang diharapkan. Dibatalkan."
 }
 

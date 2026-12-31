@@ -98,7 +98,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v10 / absolute WSL launcher / interactive session account / KeepAlive verification' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v11 / nonfatal optional service activation / native stderr handling' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
@@ -304,12 +304,22 @@ try {
 
     Write-Step 'Mengaktifkan service yang tersedia'
     foreach ($service in @('ssh', 'cron', 'tailscaled', 'onvif-agent')) {
-        & $WslExe -d $Distro -u root --exec /bin/bash -lc "systemctl list-unit-files --type=service --no-legend '$service.service' 2>/dev/null | grep -q '$service.service'"
-        if ($LASTEXITCODE -eq 0) {
-            & $WslExe -d $Distro -u root --exec /bin/bash -lc "systemctl enable --now '$service.service'" 2>&1 | Out-Host
-            if ($LASTEXITCODE -eq 0) { Write-Host "$service enabled." -ForegroundColor Green }
-            else { Write-Host "$service ditemukan tetapi gagal diaktifkan." -ForegroundColor Yellow }
-        } else { Write-Host "$service tidak ditemukan; dilewati." -ForegroundColor DarkGray }
+        # Jalankan command Linux tanpa membiarkan stderr native menjadi
+        # NativeCommandError yang menghentikan Windows PowerShell 5.1.
+        $probeOutput = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/bin/bash', '-lc', "systemctl list-unit-files --type=service --no-legend '$service.service' 2>/dev/null | grep -q '$service.service'") -AllowFailure
+        $probeExit = $LASTEXITCODE
+        if ($probeExit -eq 0) {
+            $serviceOutput = Invoke-Wsl -WslArgs @('-d', $Distro, '-u', 'root', '--exec', '/bin/bash', '-lc', "systemctl enable --now '$service.service'") -AllowFailure
+            $serviceExit = $LASTEXITCODE
+            if ($serviceExit -eq 0) {
+                Write-Host "$service enabled." -ForegroundColor Green
+            } else {
+                Write-Host "$service ditemukan tetapi gagal diaktifkan (exit $serviceExit); setup dilanjutkan." -ForegroundColor Yellow
+                if ($serviceOutput) { $serviceOutput | ForEach-Object { Write-Host $_ -ForegroundColor DarkYellow } }
+            }
+        } else {
+            Write-Host "$service tidak ditemukan atau pemeriksaan gagal (exit $probeExit); dilewati." -ForegroundColor DarkGray
+        }
     }
 
     Write-Step 'Membuat KeepAlive tersembunyi dan Scheduled Task At log on'

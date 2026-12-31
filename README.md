@@ -404,16 +404,18 @@ $vbsFile = Join-Path $folder 'KeepAlive.vbs'
 $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
 $wsl = Join-Path $env:WINDIR 'System32\wsl.exe'
 
-# 2. Pastikan distro terdaftar dan dapat dijalankan
-$distros = & $wsl --list --quiet
-if ($LASTEXITCODE -ne 0 -or (($distros -join ' ') -notmatch 'Ubuntu-24\.04')) {
-    throw "Distro Ubuntu-24.04 tidak terdeteksi. Periksa dengan: wsl.exe --list --verbose"
+# 2. Pastikan distro dapat dijalankan.
+# Jangan mengandalkan parsing output "wsl --list --quiet": pada sebagian
+# Windows PowerShell 5.1 output native WSL dapat terbaca dengan karakter NUL.
+# Uji langsung distro yang dituju menjadi pemeriksaan yang lebih akurat.
+Write-Host "Menguji distro $distro..." -ForegroundColor Cyan
+$testOutput = & $wsl -d $distro --exec /bin/true 2>&1
+$testExit = $LASTEXITCODE
+if ($testExit -ne 0) {
+    $testOutput | ForEach-Object { Write-Host $_ }
+    throw "Ubuntu-24.04 tidak dapat dijalankan (exit $testExit). Periksa nama distro dengan: wsl.exe --list --verbose"
 }
-
-& $wsl -d $distro --exec /bin/true
-if ($LASTEXITCODE -ne 0) {
-    throw 'Ubuntu gagal menjalankan perintah uji. Selesaikan masalah WSL terlebih dahulu.'
-}
+Write-Host "Ubuntu-24.04 terdeteksi dan perintah uji berhasil." -ForegroundColor Green
 
 # 3. Buat folder dan launcher VBS tersembunyi
 New-Item -ItemType Directory -Path $folder -Force | Out-Null

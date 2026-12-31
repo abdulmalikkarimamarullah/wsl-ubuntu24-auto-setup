@@ -98,7 +98,7 @@ try {
     }
 
     Write-Step 'Memeriksa dan memperbarui WSL'
-    Write-Host 'Script revision: v11 / nonfatal optional service activation / native stderr handling' -ForegroundColor DarkGray
+    Write-Host 'Script revision: v12 / KeepAlive task creation fallback / task registration diagnostics' -ForegroundColor DarkGray
     $versionOutput = & $WslExe --version 2>&1
     $versionExit = $LASTEXITCODE
     $versionText = ($versionOutput -join "`n")
@@ -352,11 +352,37 @@ Set shell = Nothing
 '@
     Set-Content -LiteralPath $keepAliveVbs -Value $keepAliveVbsContent -Encoding ASCII -Force
 
-    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument "//B //NoLogo `"$keepAliveVbs`""
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
-    $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Ubuntu 24.04 WSL invisibly after Windows user logon.' -Force | Out-Null
+    # Buat task melalui ScheduledTasks module terlebih dahulu. Jika modul/API
+    # gagal pada Windows tertentu, gunakan schtasks.exe sebagai fallback.
+    $taskCreated = $false
+    $taskCreateErrors = [System.Collections.Generic.List[string]]::new()
+    try {
+        $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument "//B //NoLogo `"$keepAliveVbs`""
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+        $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Ubuntu 24.04 WSL invisibly after Windows user logon.' -Force -ErrorAction Stop | Out-Null
+        $taskCreated = $true
+    } catch {
+        $taskCreateErrors.Add("Register-ScheduledTask: $($_.Exception.Message)")
+        Write-Host 'Pembuatan task melalui ScheduledTasks gagal; mencoba schtasks.exe...' -ForegroundColor Yellow
+    }
+
+    if (-not $taskCreated) {
+        $taskRun = "`"$wscriptExe`" //B //NoLogo `"$keepAliveVbs`""
+        $taskOutput = & (Join-Path $env:WINDIR 'System32\schtasks.exe') /Create /F /SC ONLOGON /TN $TaskName /TR $taskRun /RU $userId /IT /RL LIMITED 2>&1
+        $taskExit = $LASTEXITCODE
+        if ($taskExit -eq 0) {
+            $taskCreated = $true
+            Write-Host 'Scheduled Task berhasil dibuat melalui schtasks.exe.' -ForegroundColor Green
+        } else {
+            $taskCreateErrors.Add("schtasks.exe (exit $taskExit): $($taskOutput -join ' ')")
+        }
+    }
+
+    if (-not $taskCreated) {
+        throw "Gagal membuat Scheduled Task '$TaskName'. Detail: $($taskCreateErrors -join ' | ')"
+    }
 
     $registeredTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
     if (-not (Test-Path -LiteralPath $keepAliveVbs)) {

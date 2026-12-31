@@ -384,6 +384,99 @@ Log utama:
 ```text
 C:\ProgramData\WSL-Setup\KeepAlive-setup.log
 ```
+
+### Jika masih belum bisa, buat KeepAlive secara manual
+
+Gunakan langkah ini **hanya jika installer tetap gagal**. Perintah berikut membuat ulang launcher VBS dan Scheduled Task dengan nama yang sama. Jalankan seluruh blok dalam **Windows PowerShell sebagai Administrator**, menggunakan akun Windows yang biasa dipakai untuk login dan menjalankan Ubuntu.
+
+> Blok ini hanya membuat launcher dan task KeepAlive. Tidak menghapus, menginstal ulang, atau mereset distro Ubuntu.
+
+**Salin seluruh blok berikut sekaligus:**
+
+```powershell
+$ErrorActionPreference = 'Stop'
+
+# 1. Tetapkan konfigurasi
+$distro = 'Ubuntu-24.04'
+$taskName = 'Ubuntu-24.04 KeepAlive'
+$folder = Join-Path $env:ProgramData 'WSL-Setup'
+$vbsFile = Join-Path $folder 'KeepAlive.vbs'
+$wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
+$wsl = Join-Path $env:WINDIR 'System32\wsl.exe'
+
+# 2. Pastikan distro terdaftar dan dapat dijalankan
+$distros = & $wsl --list --quiet
+if ($LASTEXITCODE -ne 0 -or (($distros -join ' ') -notmatch 'Ubuntu-24\.04')) {
+    throw "Distro Ubuntu-24.04 tidak terdeteksi. Periksa dengan: wsl.exe --list --verbose"
+}
+
+& $wsl -d $distro --exec /bin/true
+if ($LASTEXITCODE -ne 0) {
+    throw 'Ubuntu gagal menjalankan perintah uji. Selesaikan masalah WSL terlebih dahulu.'
+}
+
+# 3. Buat folder dan launcher VBS tersembunyi
+New-Item -ItemType Directory -Path $folder -Force | Out-Null
+
+$vbs = @'
+Option Explicit
+Dim shell, wslPath, command
+Set shell = CreateObject("WScript.Shell")
+wslPath = shell.ExpandEnvironmentStrings("%WINDIR%") & "\System32\wsl.exe"
+command = """" & wslPath & """ -d Ubuntu-24.04 --exec /bin/sleep infinity"
+shell.Run command, 0, False
+Set shell = Nothing
+'@
+
+Set-Content -LiteralPath $vbsFile -Value $vbs -Encoding ASCII -Force
+if (-not (Test-Path -LiteralPath $vbsFile -PathType Leaf)) {
+    throw "Gagal membuat launcher: $vbsFile"
+}
+if ((Get-Content -LiteralPath $vbsFile -Raw) -notmatch 'sleep infinity') {
+    throw 'Isi KeepAlive.vbs tidak valid.'
+}
+
+# 4. Gunakan akun Windows yang sedang menjalankan PowerShell
+$userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+Write-Host "Akun task: $userId" -ForegroundColor Cyan
+
+# 5. Hapus task lama dengan nama sama jika ada, lalu daftarkan ulang
+$oldTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($oldTask) {
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+}
+
+$action = New-ScheduledTaskAction -Execute $wscript -Argument "//B //NoLogo `"$vbsFile`""
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+$principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Starts Ubuntu 24.04 WSL invisibly after Windows user logon.' -Force | Out-Null
+
+# 6. Verifikasi task dan action
+$task = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+$task | Select-Object TaskName, TaskPath, State
+$task.Actions | Format-List Execute, Arguments
+
+if ($task.Actions.Execute -ne $wscript -or $task.Actions.Arguments -notmatch [regex]::Escape($vbsFile)) {
+    throw 'Task terdaftar, tetapi action tidak mengarah ke KeepAlive.vbs.'
+}
+
+# 7. Uji jalankan task sekarang
+Start-ScheduledTask -TaskName $taskName
+Start-Sleep -Seconds 5
+& $wsl --list --running
+
+Write-Host "Selesai. Launcher: $vbsFile" -ForegroundColor Green
+Write-Host "Task dibuat untuk berjalan saat akun Windows ini login." -ForegroundColor Green
+```
+
+**Hasil yang diharapkan:**
+- Perintah `Test-Path` untuk file VBS bernilai True.
+- Task `Ubuntu-24.04 KeepAlive` muncul pada hasil `Get-ScheduledTask`.
+- Setelah uji jalan, `wsl.exe --list --running` menampilkan `Ubuntu-24.04`.
+
+Jika task berhasil dibuat tetapi Ubuntu tetap tidak Running, kirimkan seluruh output blok tersebut. Jangan mengulang blok berkali-kali sebelum memeriksa error yang tampil.
 ### Jika task tidak berjalan
 
 Periksa log Task Scheduler:

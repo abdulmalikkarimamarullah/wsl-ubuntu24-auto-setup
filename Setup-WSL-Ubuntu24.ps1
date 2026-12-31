@@ -403,7 +403,7 @@ Set shell = Nothing
                 $taskCreated = $true
                 Write-Host 'Scheduled Task berhasil dibuat melalui schtasks.exe.' -ForegroundColor Green
             } else {
-                $taskCreateErrors.Add("schtasks.exe exit $taskExit: $taskOutputText")
+                $taskCreateErrors.Add("schtasks.exe exit ${taskExit}: $taskOutputText")
             }
         } catch {
             $message = "schtasks.exe exception: $($_.Exception.Message)"
